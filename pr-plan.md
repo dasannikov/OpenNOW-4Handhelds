@@ -76,20 +76,21 @@ git checkout feat/trimui-smart-pro-s && git rebase main
 
 | Commit | Message | Scope & Key Files |
 | --- | --- | --- |
-| `898d881f` | `feat(linux-video): add Allwinner CedarX (libcedarc) hardware decoder backend` | `opennow-streamer/crates/opennow-streamer-platform-linux/src/video/{cedarc_ffi,cedarc,mod}.rs`, `capability.rs`, `session.rs`, `opennow-streamer/crates/opennow-streamer-platform/src/{linux_backend,media}.rs` — `sun55iw3p1` CedarC FFI + layout tests, dynamic `dlopen(..., RTLD_GLOBAL)` loader (`AddVDPlugin`), zero-copy `DmaBufFrame` (`nBufFd` / `get_fd_by_vir`) + CPU NV12 fallback, `DecoderBackend::CedarC` / `DecoderPreference::CedarCOnly`, and unit tests preserving Rockchip MPP & OpenH264 fallback. |
+| `898d881f` | `feat(linux-video): add Allwinner CedarX (libcedarc) hardware decoder backend` | `opennow-streamer/crates/opennow-streamer-platform-linux/src/video/{cedarc_ffi,cedarc,mod}.rs`, `capability.rs`, `session.rs`, `opennow-streamer/crates/opennow-streamer-platform/src/{linux_backend,media}.rs` — `sun55iw3p1` CedarC FFI + layout tests, dynamic `dlopen(..., RTLD_GLOBAL)` loader, zero-copy `DmaBufFrame` (`nBufFd` / `get_fd_by_vir`) + CPU NV12 fallback, `DecoderBackend::CedarC` / `DecoderPreference::CedarCOnly`, and unit tests preserving Rockchip MPP & OpenH264 fallback. |
+| `9ffda19b` | `fix(cedarc): fix VDECODE_RESULT_OK loop, load H264/H265 plugins directly, and add SemTimedWait SBM wake` | `video/cedarc.rs`, `video/mod.rs`, `platform-linux/src/lib.rs`, `platform/src/lib.rs`, `ffi/src/lib.rs`, `opennow-handheld/src/stream.rs` — `AddVDPluginSingle` for `libawh264.so`/`libawh265.so`, `VDECODE_RESULT_OK` loop fix, Miracast/IPTV 0-lag config (`common_config_flag=1`, `e_ctl_iptv_mode=2`, `holding=0`), and `SemTimedWait` futex-wake interpose (`RTLD_GLOBAL`). |
 
 ### Remaining M3–M4 Work
 
-* **On-device `tools/cedar-probe --decode` validation** on Trimui Smart Pro S (confirming `nBufFd` export, submit-to-picture latency, and whether `SemTimedWait` interpose or SBM PPS-suffix flush is needed on A523).
+* **Live 720p60 GeForce NOW stream test** on Trimui Smart Pro S (verify `Allwinner CedarX/GLES` zero-copy `EGLImage` playback, CPU < 20%, RSS < 200 MB, zero DMA-BUF leaks over 30+ minutes).
 * **Scanout & non-Rockchip guard** (`drm_scanout.rs` / M4): ensure Rockchip RGA / portrait-panel scanout paths stay disabled on non-Rockchip hardware so Mali-G57 remains on the GLES presentation path.
 * **Optional M4 polish** (either part of PR 2 or a small follow-up PR if cleaner): Trimui controller / `MENU` button handling and Wi-Fi `power_save` restoration if generalized cleanly.
 
 ### PR 2 Pre-Submission Checklist
 
-- [x] `cedarc_ffi.rs` + `cedarc.rs` implemented and wired across `opennow-streamer-platform-linux` & `opennow-streamer-platform` (`898d881f`)
-- [x] `opennow-streamer-platform` host tests and `cargo zigbuild --tests` (`aarch64-unknown-linux-gnu.2.31`) compile cleanly
+- [x] `cedarc_ffi.rs` + `cedarc.rs` implemented and wired across `opennow-streamer-platform-linux`, `opennow-streamer-platform`, `opennow-streamer-ffi`, and `opennow-handheld` (`898d881f`, `9ffda19b`)
+- [x] `opennow-streamer-platform` (`130 passed; 3 ignored`) and `opennow-handheld` (`11 passed`) host tests and `cargo zigbuild --tests` (`aarch64-unknown-linux-gnu.2.31`) compile cleanly
 - [x] `./build.sh trimui` and `./build.sh` (R36S) cross-compile cleanly
-- [ ] `tools/cedar-probe --decode` validates A523 `libvdecoder.so` struct ABI (`_Static_assert`), `nBufFd` export, and latency on device
+- [x] `tools/cedar-probe --decode` validated A523 `libvdecoder.so` struct ABI (`_Static_assert`), `nBufFd` / `get_fd_by_vir` NV12 DMA-BUF export (`uv_off=921600`), `367.1 fps` unpaced 720p throughput, and `7.9 ms` (`lag=0`) paced 60 fps latency with `SemTimedWait` + Miracast/IPTV config
 - [ ] Sustained 720p60 16:9 GeForce NOW stream on Trimui Smart Pro S (30+ min, CPU < 20%, RSS < 200 MB, zero DMA-BUF fd leaks)
 - [ ] Software fallback verified on device when `libvdecoder.so` or `/dev/cedar_dev` is absent
 - [ ] R36S (`./build.sh` + Rockchip MPP) remains completely unaffected

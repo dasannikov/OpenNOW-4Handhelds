@@ -85,12 +85,11 @@
 
 ### M3 — Hardware Video Decoder: Allwinner CedarX (`libcedarc` / `libvdecoder`) + Zero-Copy `DMA-BUF` → `EGLImage`
 * [x] Add H.264 decode, `_Static_assert` ABI checks, `nBufFd` / `get_fd_by_vir` / `uv_offset` inspection, and µs latency timing to `tools/cedar-probe` (cross-compiled to `build-trimui/cedar-probe`).
-* [ ] Run `tools/cedar-probe --decode` on physical A523 hardware:
-  * Verify exact CedarC struct ABI (`_Static_assert`) against Stock `/usr/lib/libvdecoder.so`.
-  * Test 720p60 H.264 decode and inspect `nBufFd` (`DMA-BUF` fd export).
-  * Benchmark submit-to-picture latency to test for SBM 1-frame lag (PPS suffix) and `SemTimedWait` polling (`-Wl,--export-dynamic-symbol=SemTimedWait` interpose).
-  * Confirm zero DMA-BUF / fd leaks across sustained runs and unclean exits.
-* [x] Implement `opennow-streamer-platform-linux/src/video/cedarc_ffi.rs` and `cedarc.rs` (`DecoderBackend::CedarC`) implementing `VideoDecoder` with dynamic `dlopen(..., RTLD_GLOBAL)` loading, zero-copy `DecodedVideoFrame::DmaBuf` (`NV12` → `frame_producer/gles.rs` `EGL_EXT_image_dma_buf_import`), and CPU NV12 fallback (`OPENNOW_CEDARC_COPY=1` or when `nBufFd` unavailable). *(Thin C `SemTimedWait` shim deferred unless A523 latency probing shows it is needed.)*
+* [x] Run `tools/cedar-probe --decode` on physical A523 hardware:
+  * Verified exact `sun55iw3p1` CedarC struct ABI (`_Static_assert`) against Stock `/usr/lib/libvdecoder.so`.
+  * Tested 60-frame 720p60 H.264 decode: `367.1 fps` unpaced (`163.4 ms` for 60 frames), `1280x720` NV12 (`stride=1280`, `uv_off=921600`), valid DMA-BUF export (`nBufFd=8/9/10`, `get_fd_by_vir=8/9/10`, `dma_lseek=1384448`, `fstat_ok=1`, `nBufSize=1382400`).
+  * Benchmarked paced 60 fps submit-to-picture latency: baseline `0, 2, 0, 2` batching had `lag=2..3` and `51.0 ms` E2E (`44.1 ms` with `SemTimedWait` alone); enabling Miracast/IPTV low-latency config (`commonConfigFlag=1`, `eCtlIptvMode=2`, `holding=0`) + `SemTimedWait` futex-wake interpose dropped lag to **`lag=0`** and E2E latency to **`7.9 ms`** (`7925.5 us`, 60/60 frames; PPS suffix not needed).
+* [x] Implement `opennow-streamer-platform-linux/src/video/cedarc_ffi.rs` and `cedarc.rs` (`DecoderBackend::CedarC`) with dynamic `dlopen(..., RTLD_GLOBAL)` loading (`AddVDPluginSingle` for `libawh264.so`/`libawh265.so`), Miracast/IPTV 0-lag config, `SemTimedWait` futex-wake interpose (exported from `opennow-streamer-ffi` and loaded `RTLD_GLOBAL` by `opennow-handheld`), zero-copy `DecodedVideoFrame::DmaBuf` (`NV12` → `frame_producer/gles.rs` `EGL_EXT_image_dma_buf_import`), and CPU NV12 fallback.
 * [x] Register `DecoderBackend::CedarC` ahead of `Mpp` / `V4l2` in `session.rs`, `capability.rs`, `linux_backend.rs`, and `media.rs` (with unit tests and clean fallback to software decode on failure).
 * [ ] **M3 Exit Criteria:** Sustained 720p60 16:9 GeForce NOW stream on Trimui Smart Pro S with CPU < 20%, RSS < 200 MB, low latency, and zero DMA-BUF leaks over 30+ minutes.
 
@@ -119,7 +118,7 @@
 | Empty `/etc/ssl/certs` on Stock OS Buildroot | NVST RTSPS handshake fails (`no native root CA certificates found`) | **Resolved:** Enabled `rustls-tls-webpki-roots` alongside `rustls-tls-native-roots` in `opennow-streamer/Cargo.toml` |
 | Stock OS Xbox 360 GUID (`TRIMUI Player1`) without PortMaster db | A/B and X/Y face buttons inverted relative to Nintendo-printed labels | **Resolved (Stock `launch.sh`):** `scripts/deploy.sh --stock` exports Nintendo-labeled `SDL_GAMECONTROLLERCONFIG` for `0300a3845e0400008e02000014010000` (`a:b1,b:b0,x:b3,y:b2`) |
 | `drm_scanout.rs` Rockchip RGA assumptions | Broken/rotated scanout if overlay path triggers | `arm_display_scanout` currently returns `false` (GLES stays active); verify & guard explicitly in M4 |
-| A523 `libvdecoder.so` ABI / `nBufFd` uncertainty | Stage 2 crashes or lacks `DMA-BUF` fd export | Stock `/usr/lib/libvdecoder.so` is stripped (no DWARF); validate struct ABI & `nBufFd` directly in `tools/cedar-probe` in M3 |
-| CedarC `SemTimedWait` polling & SBM 1-frame delay | +10–36 ms decode latency and extra CPU load | Benchmark in M3; apply `SemTimedWait` interpose and PPS-suffix flush if needed |
+| A523 `libvdecoder.so` ABI / `nBufFd` uncertainty | Stage 2 crashes or lacks `DMA-BUF` fd export | **Resolved:** Verified on A523 via `tools/cedar-probe --decode` (`sun55iw3p1` offsets exact, `nBufFd` & `get_fd_by_vir` valid NV12 DMA-BUFs at `uv_off=921600`) |
+| CedarC `SemTimedWait` polling & SBM 1-frame delay | +10–36 ms decode latency and extra CPU load | **Resolved:** Interposed `SemTimedWait` via `libopennow_streamer_ffi.so` (`RTLD_GLOBAL`) + Miracast/IPTV config (`commonConfigFlag=1`, `eCtlIptvMode=2`, `holding=0`), cutting paced 720p60 E2E from `51.0 ms` (`lag=2..3`) to `7.9 ms` (`lag=0`) |
 | Wi-Fi power-save stalls | Periodic 100–1500 ms ping spikes in stream | Disable `power_save` during active stream with guaranteed restore on exit (M4) |
 | 1 GB RAM ceiling | OOM kill under high-res artwork + decode buffers | Cap decode queues (`decoded_queue_depth`), keep 720p stream profile, monitor RSS |
