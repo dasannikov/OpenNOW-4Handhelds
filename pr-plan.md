@@ -15,9 +15,15 @@ This document tracks how work in [`dasannikov/OpenNOW-4Handhelds`](https://githu
   * `scripts/deploy.sh`
   * `scripts/probe-tg5050.sh`
   * `tools/cedar-probe/`
-* **Local-only commits on `dev` (ahead of `feat/trimui-smart-pro-s`):**
-  * `adc5e1eb` — `chore(tools): add TG5050 deploy script, SSH probe, and standalone cedar-probe`
-  * `1ee5dfa7` — `docs: add Trimui Smart Pro S porting plans, device recon, and agent guidelines`
+* **Local-only commits on `dev` (ahead of `feat/allwinner-cedarc`):**
+  * `aa67779b` — `chore(tools): add TG5050 deploy script, SSH probe, and standalone cedar-probe`
+  * `c0b1b002` — `docs: add Trimui Smart Pro S porting plans, device recon, and agent guidelines`
+  * `0e50d92b` — `docs: update pr-plan.md and AGENTS.md for fork and branch workflow`
+  * `94d213c8` — `chore(tools): add H.264 decode and ABI check to cedar-probe`
+  * `f5b01df0` — `docs: hold PR 1 until M3 and track CedarX implementation in plan.md and pr-plan.md`
+  * `ca53a44a` — `chore(tools): add 60fps pacing, miracast/PPS flush, and SemTimedWait interpose to cedar-probe`
+  * `3c1de7b8` — `docs: record A523 cedar-probe 720p60 benchmarks and update PR 2 commits`
+  * `ce3f3091` — `chore(deploy): unlink existing binaries before tar extract to avoid ETXTBSY`
 
 ---
 
@@ -36,8 +42,9 @@ This document tracks how work in [`dasannikov/OpenNOW-4Handhelds`](https://githu
 | `6641d294` | `build: add Trimui Smart Pro S target and additive launcher` | `.gitignore`, `build.sh`, `opennow-handheld/OpenNOW.sh`, `opennow-handheld/stream.trimui.json`, `scripts/collect_licenses.py` — add `./build.sh trimui` (preserving `./build.sh` R36S default), macOS `cargo-zigbuild` CMake/pkg-config isolation, `--no-bundled-licenses`, and additive KNULLI/Stock PortMaster + `/dev/cedar_dev` + `/dev/dma_heap/*` + `/usr/trimui/lib` launcher paths. |
 | `c894994b` | `fix(handheld): fall back to desktop OpenGL 2.1 and discover macOS SDL2` | `opennow-handheld/src/sdl.rs` — add macOS `libSDL2` dylib discovery and pre-window desktop OpenGL 2.1 (`GL_CONTEXT_PROFILE_COMPATIBILITY`) fallback when OpenGL ES window creation is unavailable. |
 | `cec717d9` | `fix(streamer): enable rustls-tls-webpki-roots fallback for NVST RTSPS` | `opennow-streamer/Cargo.toml`, `Cargo.lock` — add `rustls-tls-webpki-roots` alongside `rustls-tls-native-roots` on `tungstenite` so NVST RTSPS succeeds on embedded Linux targets with empty `/etc/ssl/certs`. |
+| `da94b90f` | `fix(handheld): preserve mapped Select/Start buttons and bind Guide/Menu to session overlay` | `opennow-handheld/src/sdl.rs`, `app.rs` — inspect `SDL_GameControllerMapping` bindings (`MappedButtons` + `bound_mask`), stop dropping controller `back`/`start` (`4`/`6`) on mapped pads or non-RK3326 pads (`<= 16` buttons), bind SDL `guide` (`button == 5`) alongside R36S FN (`button == 16`) for the Session Menu, and add 6 unit tests. |
 
-> **Note:** Personal SSH deploy tooling (`scripts/deploy.sh`, including Stock OS `tar`-over-SSH and `TRIMUI Player1` `SDL_GAMECONTROLLERCONFIG`) is intentionally kept local-only on `dev` (`adc5e1eb`) rather than on `feat/trimui-smart-pro-s`.
+> **Note:** Personal SSH deploy tooling (`scripts/deploy.sh`, including Stock OS `tar`-over-SSH and `TRIMUI Player1` `SDL_GAMECONTROLLERCONFIG`) is intentionally kept local-only on `dev` (`aa67779b`, `ce3f3091`) rather than on `feat/trimui-smart-pro-s`.
 
 ### PR 1 Branch Status & Sync
 
@@ -57,13 +64,13 @@ git checkout feat/trimui-smart-pro-s && git rebase main
 
 ### PR 1 Pre-Submission Checklist
 
-- [x] `opennow-handheld` host unit tests pass (`11 passed`)
+- [x] `opennow-handheld` host unit tests pass (`16 passed`)
 - [x] `opennow-streamer-platform` host unit tests pass (`130 passed; 3 ignored`)
 - [x] `cargo zigbuild --tests -p opennow-streamer-platform` compiles Linux tests cleanly
 - [x] `./build.sh trimui` and `./build.sh` (R36S) both cross-compile cleanly
 - [x] Local macOS `1280×720` (16:9) & `640×480` (4:3) desktop smoke tests pass (`opennow-handheld` + `opennow-core`)
 - [x] M1 on-device SSH recon ([docs/device-tg5050.md](docs/device-tg5050.md)): confirmed Stock OS `glibc 2.33` (`OPENNOW_GLIBC=2.31` in `build.sh` is binary-compatible; optionally bump to `2.33` if targeting Stock OS only)
-- [x] M2 on-device smoke test on Trimui Smart Pro S: `1280×720` fullscreen UI, auth & 139-game library, live 720p60 OpenH264 software stream (`Dragon's Dogma 2`, `~142 MB` total RSS), and `TRIMUI Player1` A/B/X/Y mapping (`Select + X` opens Session Menu; binding SDL `guide` / `MENU` deferred to M4)
+- [x] M2 on-device smoke test on Trimui Smart Pro S: `1280×720` fullscreen UI, auth & 139-game library, live 720p60 OpenH264 software stream (`Dragon's Dogma 2`, `~142 MB` total RSS), and `TRIMUI Player1` A/B/X/Y mapping (Select/Start & SDL `guide`/`MENU` fixed in `da94b90f`; pending on-device confirmation)
 - [x] Assemble clean `feat/trimui-smart-pro-s` branch off `upstream/main` (`4d313d2`) without local-only docs/tools (re-verify diff when submitting PR)
 
 ---
@@ -76,23 +83,23 @@ git checkout feat/trimui-smart-pro-s && git rebase main
 
 | Commit | Message | Scope & Key Files |
 | --- | --- | --- |
-| `898d881f` | `feat(linux-video): add Allwinner CedarX (libcedarc) hardware decoder backend` | `opennow-streamer/crates/opennow-streamer-platform-linux/src/video/{cedarc_ffi,cedarc,mod}.rs`, `capability.rs`, `session.rs`, `opennow-streamer/crates/opennow-streamer-platform/src/{linux_backend,media}.rs` — `sun55iw3p1` CedarC FFI + layout tests, dynamic `dlopen(..., RTLD_GLOBAL)` loader, zero-copy `DmaBufFrame` (`nBufFd` / `get_fd_by_vir`) + CPU NV12 fallback, `DecoderBackend::CedarC` / `DecoderPreference::CedarCOnly`, and unit tests preserving Rockchip MPP & OpenH264 fallback. |
-| `9ffda19b` | `fix(cedarc): fix VDECODE_RESULT_OK loop, load H264/H265 plugins directly, and add SemTimedWait SBM wake` | `video/cedarc.rs`, `video/mod.rs`, `platform-linux/src/lib.rs`, `platform/src/lib.rs`, `ffi/src/lib.rs`, `opennow-handheld/src/stream.rs` — `AddVDPluginSingle` for `libawh264.so`/`libawh265.so`, `VDECODE_RESULT_OK` loop fix, Miracast/IPTV 0-lag config (`common_config_flag=1`, `e_ctl_iptv_mode=2`, `holding=0`), and `SemTimedWait` futex-wake interpose (`RTLD_GLOBAL`). |
+| `8f6e188c` | `feat(linux-video): add Allwinner CedarX (libcedarc) hardware decoder backend` | `opennow-streamer/crates/opennow-streamer-platform-linux/src/video/{cedarc_ffi,cedarc,mod}.rs`, `capability.rs`, `session.rs`, `opennow-streamer/crates/opennow-streamer-platform/src/{linux_backend,media}.rs` — `sun55iw3p1` CedarC FFI + layout tests, dynamic `dlopen(..., RTLD_GLOBAL)` loader, zero-copy `DmaBufFrame` (`nBufFd` / `get_fd_by_vir`) + CPU NV12 fallback, `DecoderBackend::CedarC` / `DecoderPreference::CedarCOnly`, and unit tests preserving Rockchip MPP & OpenH264 fallback. |
+| `4f8f75e3` | `fix(cedarc): fix VDECODE_RESULT_OK loop, load H264/H265 plugins directly, and add SemTimedWait SBM wake` | `video/cedarc.rs`, `video/mod.rs`, `platform-linux/src/lib.rs`, `platform/src/lib.rs`, `ffi/src/lib.rs`, `opennow-handheld/src/stream.rs` — `AddVDPluginSingle` for `libawh264.so`/`libawh265.so`, `VDECODE_RESULT_OK` loop fix, Miracast/IPTV 0-lag config (`common_config_flag=1`, `e_ctl_iptv_mode=2`, `holding=0`), and `SemTimedWait` futex-wake interpose (`RTLD_GLOBAL`). |
 
 ### Remaining M3–M4 Work
 
-* **Live 720p60 GeForce NOW stream test** on Trimui Smart Pro S (verify `Allwinner CedarX/GLES` zero-copy `EGLImage` playback, CPU < 20%, RSS < 200 MB, zero DMA-BUF leaks over 30+ minutes).
+* **Live 720p60 GeForce NOW stream soak** on Trimui Smart Pro S (initial live check confirmed `Allwinner CedarX 1280x720 h264` zero-copy `EGLImage` on Mali-G57, `~89 MB` `opennow-handheld` RSS, `~13.7%` total CPU, steady `40` `dmabuf` FDs dropping cleanly to `4` on teardown; 30+ minute soak remaining).
 * **Scanout & non-Rockchip guard** (`drm_scanout.rs` / M4): ensure Rockchip RGA / portrait-panel scanout paths stay disabled on non-Rockchip hardware so Mali-G57 remains on the GLES presentation path.
-* **Optional M4 polish** (either part of PR 2 or a small follow-up PR if cleaner): Trimui controller / `MENU` button handling and Wi-Fi `power_save` restoration if generalized cleanly.
+* **Optional M4 polish** (either part of PR 2 or a small follow-up PR if cleaner): Trimui analog triggers and Wi-Fi `power_save` restoration if generalized cleanly.
 
 ### PR 2 Pre-Submission Checklist
 
-- [x] `cedarc_ffi.rs` + `cedarc.rs` implemented and wired across `opennow-streamer-platform-linux`, `opennow-streamer-platform`, `opennow-streamer-ffi`, and `opennow-handheld` (`898d881f`, `9ffda19b`)
-- [x] `opennow-streamer-platform` (`130 passed; 3 ignored`) and `opennow-handheld` (`11 passed`) host tests and `cargo zigbuild --tests` (`aarch64-unknown-linux-gnu.2.31`) compile cleanly
+- [x] `cedarc_ffi.rs` + `cedarc.rs` implemented and wired across `opennow-streamer-platform-linux`, `opennow-streamer-platform`, `opennow-streamer-ffi`, and `opennow-handheld` (`8f6e188c`, `4f8f75e3`)
+- [x] `opennow-streamer-platform` (`130 passed; 3 ignored`) and `opennow-handheld` (`16 passed`) host tests and `cargo zigbuild --tests` (`aarch64-unknown-linux-gnu.2.31`) compile cleanly
 - [x] `./build.sh trimui` and `./build.sh` (R36S) cross-compile cleanly
 - [x] `tools/cedar-probe --decode` validated A523 `libvdecoder.so` struct ABI (`_Static_assert`), `nBufFd` / `get_fd_by_vir` NV12 DMA-BUF export (`uv_off=921600`), `367.1 fps` unpaced 720p throughput, and `7.9 ms` (`lag=0`) paced 60 fps latency with `SemTimedWait` + Miracast/IPTV config
-- [ ] Sustained 720p60 16:9 GeForce NOW stream on Trimui Smart Pro S (30+ min, CPU < 20%, RSS < 200 MB, zero DMA-BUF fd leaks)
-- [ ] Software fallback verified on device when `libvdecoder.so` or `/dev/cedar_dev` is absent
+- [x] Initial live 720p60 16:9 GeForce NOW stream verified on Trimui Smart Pro S (`~89 MB` RSS, `~13.7%` CPU, steady `40` `dmabuf` FDs with zero teardown leak, user-confirmed smooth playback)
+- [ ] Sustained 30+ min continuous soak on Trimui Smart Pro S (and software fallback verification when `libvdecoder.so` or `/dev/cedar_dev` is absent)
 - [ ] R36S (`./build.sh` + Rockchip MPP) remains completely unaffected
 
 ---
