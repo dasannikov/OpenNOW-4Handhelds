@@ -24,14 +24,19 @@ This document tracks how work in [`dasannikov/OpenNOW-4Handhelds`](https://githu
   * `ca53a44a` — `chore(tools): add 60fps pacing, miracast/PPS flush, and SemTimedWait interpose to cedar-probe`
   * `3c1de7b8` — `docs: record A523 cedar-probe 720p60 benchmarks and update PR 2 commits`
   * `ce3f3091` — `chore(deploy): unlink existing binaries before tar extract to avoid ETXTBSY`
+  * `da390901` — `docs: update plan.md and pr-plan.md for Select/Start/Menu fix and live CedarX telemetry`
+  * `dabe189d` — `docs: mark Trimui Select/Start/Menu button fix verified on device`
+  * `8f88f012` — `docs: add battery and power optimization roadmap to plan.md`
+  * `bd22c0f5` — `chore(deploy): add reversible streaming power profile to Stock launch.sh`
+  * `c1f6bccb` — `docs: mark Tier 1 streaming power profile deployed in plan.md`
 
 ---
 
-## 2. PR 1 — `feat/trimui-smart-pro-s` *(Held until M3 CedarX hardware decode is verified on device)*
+## 2. PR 1 — `feat/trimui-smart-pro-s` (**Opened:** [#4](https://github.com/OpenCloudGaming/OpenNOW-4Handhelds/pull/4))
 
-**Proposed PR title:** `feat: add Trimui Smart Pro S (16:9 / 720p) target, display-aware defaults, and OpenH264 fallback`
+**PR title:** `feat: add Trimui Smart Pro S (16:9 / 720p) target, display-aware defaults, OpenH264 fallback, and mapped gamepad fixes`
 
-> **Status:** Branch `feat/trimui-smart-pro-s` is assembled and pushed, **held intentionally** until M3 (`feat/allwinner-cedarc`) hardware decode is validated on the Trimui Smart Pro S so upstream receives full hardware-accelerated Trimui support (either as PR 1 + PR 2 together or PR 1 immediately followed by PR 2).
+> **Status:** Opened at [`OpenCloudGaming/OpenNOW-4Handhelds#4`](https://github.com/OpenCloudGaming/OpenNOW-4Handhelds/pull/4), cross-linked to stacked hardware decode PR [`#5`](https://github.com/OpenCloudGaming/OpenNOW-4Handhelds/pull/5).
 
 ### Commits Ready on `feat/trimui-smart-pro-s`
 
@@ -75,9 +80,11 @@ git checkout feat/trimui-smart-pro-s && git rebase main
 
 ---
 
-## 3. PR 2 — `feat/allwinner-cedarc`
+## 3. PR 2 — `feat/allwinner-cedarc` (**Opened:** [#5](https://github.com/OpenCloudGaming/OpenNOW-4Handhelds/pull/5))
 
-**Proposed PR title:** `feat(linux-video): add Allwinner CedarX (libcedarc) hardware decoder backend`
+**PR title:** `feat(linux-video): add Allwinner CedarX (libcedarc) hardware decoder backend`
+
+> **Status:** Opened at [`OpenCloudGaming/OpenNOW-4Handhelds#5`](https://github.com/OpenCloudGaming/OpenNOW-4Handhelds/pull/5) (stacked on [`#4`](https://github.com/OpenCloudGaming/OpenNOW-4Handhelds/pull/4); ready for on-device photo/screenshot attachment).
 
 ### Commits Ready on `feat/allwinner-cedarc` (stacked on `feat/trimui-smart-pro-s`)
 
