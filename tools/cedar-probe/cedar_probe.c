@@ -3,12 +3,16 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/futex.h>
+#include <semaphore.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -211,6 +215,74 @@ static uint64_t now_us(void) {
     return (uint64_t)ts.tv_sec * 1000000ull + (uint64_t)(ts.tv_nsec / 1000);
 }
 
+static _Atomic uint32_t g_submit_seq = 0;
+static _Atomic unsigned long g_sem_calls = 0;
+static _Atomic unsigned long g_sem_wakes = 0;
+static int g_use_interpose = 0;
+
+static void cedar_wake_sbm(void) {
+    atomic_fetch_add(&g_submit_seq, 1);
+    syscall(SYS_futex, &g_submit_seq, FUTEX_WAKE_PRIVATE, INT32_MAX, NULL, NULL, 0);
+}
+
+static int sem_clockwait_ms(sem_t *sem, int64_t time_ms) {
+    struct timespec ts;
+    int r;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    ts.tv_sec += (time_t)(time_ms / 1000);
+    ts.tv_nsec += (long)(time_ms % 1000) * 1000000L;
+    if (ts.tv_nsec >= 1000000000L) {
+        ts.tv_sec++;
+        ts.tv_nsec -= 1000000000L;
+    }
+    do {
+        r = sem_clockwait(sem, CLOCK_MONOTONIC, &ts);
+    } while (r != 0 && errno == EINTR);
+    return r == 0 ? 0 : -1;
+}
+
+__attribute__((visibility("default"))) int SemTimedWait(sem_t *sem, int64_t time_ms) {
+    int r;
+    if (!g_use_interpose) {
+        if (time_ms == -1) {
+            do {
+                r = sem_wait(sem);
+            } while (r != 0 && errno == EINTR);
+            return r == 0 ? 0 : -1;
+        }
+        if (time_ms <= 0) {
+            return sem_trywait(sem) == 0 ? 0 : -1;
+        }
+        return sem_clockwait_ms(sem, time_ms);
+    }
+
+    atomic_fetch_add_explicit(&g_sem_calls, 1, memory_order_relaxed);
+    if (sem_trywait(sem) == 0) {
+        return 0;
+    }
+    if (errno != EAGAIN || time_ms < -1 || time_ms == 0) {
+        return -1;
+    }
+    if (time_ms == -1) {
+        do {
+            r = sem_wait(sem);
+        } while (r != 0 && errno == EINTR);
+        return r == 0 ? 0 : -1;
+    }
+    if (time_ms <= 50) {
+        uint32_t seq = atomic_load(&g_submit_seq);
+        struct timespec rel_ts;
+        rel_ts.tv_sec = (time_t)(time_ms / 1000);
+        rel_ts.tv_nsec = (long)(time_ms % 1000) * 1000000L;
+        syscall(SYS_futex, &g_submit_seq, FUTEX_WAIT_PRIVATE, seq, &rel_ts, NULL, 0);
+        if (atomic_load(&g_submit_seq) != seq) {
+            atomic_fetch_add_explicit(&g_sem_wakes, 1, memory_order_relaxed);
+        }
+        return sem_trywait(sem) == 0 ? 0 : -1;
+    }
+    return sem_clockwait_ms(sem, time_ms);
+}
+
 static void check_dev(const char *path) {
     int fd_rw = open(path, O_RDWR | O_CLOEXEC);
     if (fd_rw >= 0) {
@@ -372,14 +444,19 @@ static size_t find_start_code(const uint8_t *buf, size_t len, size_t pos, size_t
     return len;
 }
 
-static int run_decode_probe(void *vdecoder, void *memadapter, const char *h264_path) {
-    printf("\n=== CedarC H.264 Decode & DMA-BUF Probe ===\n");
+static int run_decode_probe(void *vdecoder, void *memadapter, const char *h264_path,
+                            int stream_mode, int pace_60fps, int append_aud,
+                            int miracast_mode, int append_pps) {
+    printf("\n=== CedarC H.264 Decode & DMA-BUF Probe (stream_mode=%d pace=%d aud=%d interpose=%d miracast=%d pps=%d) ===\n",
+           stream_mode, pace_60fps, append_aud, g_use_interpose, miracast_mode, append_pps);
     if (vdecoder == NULL) {
         printf("[fail] libvdecoder.so not loaded\n");
         return 1;
     }
 
     void (*add_vd_plugin)(void) = (void (*)(void))resolve_sym(vdecoder, "AddVDPlugin");
+    void (*add_vd_plugin_single)(char *) =
+        (void (*)(char *))resolve_sym(vdecoder, "AddVDPluginSingle");
     void *(*create_dec)(void) = (void *(*)(void))resolve_sym(vdecoder, "CreateVideoDecoder");
     void (*destroy_dec)(void *) = (void (*)(void *))resolve_sym(vdecoder, "DestroyVideoDecoder");
     int (*init_dec)(void *, CedarVideoStreamInfo *, CedarVConfig *) =
@@ -394,6 +471,10 @@ static int run_decode_probe(void *vdecoder, void *memadapter, const char *h264_p
         (CedarVideoPicture *(*)(void *, int))resolve_sym(vdecoder, "RequestPicture");
     int (*ret_pic)(void *, CedarVideoPicture *) =
         (int (*)(void *, CedarVideoPicture *))resolve_sym(vdecoder, "ReturnPicture");
+    int (*valid_pic_num)(void *, int) =
+        (int (*)(void *, int))resolve_sym(vdecoder, "ValidPictureNum");
+    int (*sbm_data_size)(void *, int) =
+        (int (*)(void *, int))resolve_sym(vdecoder, "VideoStreamDataSize");
     ScMemOpsS *(*get_memops)(void) =
         (ScMemOpsS *(*)(void))resolve_sym(memadapter, "MemAdapterGetOpsS");
 
@@ -402,7 +483,12 @@ static int run_decode_probe(void *vdecoder, void *memadapter, const char *h264_p
         return 1;
     }
 
-    if (add_vd_plugin) {
+    if (add_vd_plugin_single) {
+        char h264_so[] = "/usr/lib/libawh264.so";
+        char h265_so[] = "/usr/lib/libawh265.so";
+        add_vd_plugin_single(h264_so);
+        add_vd_plugin_single(h265_so);
+    } else if (add_vd_plugin) {
         add_vd_plugin();
     }
 
@@ -445,7 +531,7 @@ static int run_decode_probe(void *vdecoder, void *memadapter, const char *h264_p
     sinfo.eCodecFormat = CEDAR_CODEC_H264;
     sinfo.nWidth = h264_path ? 1280 : 64;
     sinfo.nHeight = h264_path ? 720 : 64;
-    sinfo.bIsFramePackage = 1;
+    sinfo.bIsFramePackage = stream_mode ? 0 : 1;
 
     CedarVConfig cfg;
     memset(&cfg, 0, sizeof(cfg));
@@ -455,7 +541,17 @@ static int run_decode_probe(void *vdecoder, void *memadapter, const char *h264_p
     cfg.bDispErrorFrame = 1;
     cfg.nVbvBufferSize = 4 * 1024 * 1024;
     cfg.nFrameBufferNum = 4;
-    cfg.nDisplayHoldingFrameBufferNum = 2;
+    if (miracast_mode) {
+        cfg.commonConfigFlag = 1;
+        cfg.eCtlIptvMode = 2;
+        cfg.nDeInterlaceHoldingFrameBufferNum = 0;
+        cfg.nDisplayHoldingFrameBufferNum = 0;
+        cfg.nDecodeSmoothFrameBufferNum = 0;
+    } else {
+        cfg.nDeInterlaceHoldingFrameBufferNum = 1;
+        cfg.nDisplayHoldingFrameBufferNum = 2;
+        cfg.nDecodeSmoothFrameBufferNum = 1;
+    }
     cfg.nAlignStride = 16;
 
     int rc = init_dec(dec, &sinfo, &cfg);
@@ -468,11 +564,17 @@ static int run_decode_probe(void *vdecoder, void *memadapter, const char *h264_p
     printf("[ok]   InitializeVideoDecoder succeeded (memops=%p)\n", (void *)cfg.memops);
     ScMemOpsS *memops = cfg.memops ? cfg.memops : (get_memops ? get_memops() : NULL);
 
+    static const uint8_t H264_AUD[6] = {0x00, 0x00, 0x00, 0x01, 0x09, 0x10};
+    uint8_t pps_buf[128];
+    size_t pps_len = 0;
     int frames_decoded = 0;
-    uint64_t total_us = 0;
+    uint64_t total_call_us = 0;
+    uint64_t total_e2e_us = 0;
     size_t pos = 0;
     int au_index = 0;
     int max_iters = h264_path ? 10000 : 1;
+    uint64_t au_submit_us[10000];
+    uint64_t wall_start = now_us();
 
     while (au_index < max_iters) {
         const uint8_t *au = SAMPLE_H264_AU;
@@ -508,23 +610,67 @@ static int run_decode_probe(void *vdecoder, void *memadapter, const char *h264_p
             pos = next;
         }
 
+        if (append_pps && pps_len == 0) {
+            size_t scan = 0;
+            while (scan < au_len) {
+                size_t nsc = 0;
+                size_t npos = find_start_code(au, au_len, scan, &nsc);
+                if (npos >= au_len || nsc == 0) {
+                    break;
+                }
+                size_t nsc2 = 0;
+                size_t nend = find_start_code(au, au_len, npos + nsc, &nsc2);
+                if ((au[npos + nsc] & 0x1f) == 8 && (nend - npos) <= sizeof(pps_buf)) {
+                    pps_len = nend - npos;
+                    memcpy(pps_buf, au + npos, pps_len);
+                    break;
+                }
+                scan = nend;
+            }
+        }
+
         uint64_t t0 = now_us();
+        au_submit_us[au_index] = t0;
+        const uint8_t *suffix = NULL;
+        size_t extra_len = 0;
+        if (append_pps && pps_len > 0) {
+            suffix = pps_buf;
+            extra_len = pps_len;
+        } else if (append_aud) {
+            suffix = H264_AUD;
+            extra_len = sizeof(H264_AUD);
+        }
+        size_t total_len = au_len + extra_len;
         char *buf = NULL, *ring = NULL;
         int buf_sz = 0, ring_sz = 0;
-        if (req_buf(dec, (int)au_len, &buf, &buf_sz, &ring, &ring_sz, 0) != 0 || !buf) {
+        if (req_buf(dec, (int)total_len, &buf, &buf_sz, &ring, &ring_sz, 0) != 0 || !buf) {
             printf("[warn] RequestVideoStreamBuffer failed at AU %d\n", au_index);
             break;
         }
-        size_t first = (size_t)buf_sz < au_len ? (size_t)buf_sz : au_len;
+        size_t buf_cap = (size_t)buf_sz;
+        size_t off = 0;
+        size_t first = buf_cap < au_len ? buf_cap : au_len;
         memcpy(buf, au, first);
+        off += first;
         if (first < au_len && ring) {
             memcpy(ring, au + first, au_len - first);
+        }
+        if (extra_len > 0 && suffix != NULL) {
+            if (off + extra_len <= buf_cap) {
+                memcpy(buf + off, suffix, extra_len);
+            } else if (off < buf_cap && ring) {
+                size_t p1 = buf_cap - off;
+                memcpy(buf + off, suffix, p1);
+                memcpy(ring, suffix + p1, extra_len - p1);
+            } else if (ring) {
+                memcpy(ring + (off - buf_cap), suffix, extra_len);
+            }
         }
 
         CedarVideoStreamDataInfo dinfo;
         memset(&dinfo, 0, sizeof(dinfo));
         dinfo.pData = buf;
-        dinfo.nLength = (int32_t)au_len;
+        dinfo.nLength = (int32_t)total_len;
         dinfo.nPts = (int64_t)au_index * 16667;
         dinfo.bIsFirstPart = 1;
         dinfo.bIsLastPart = 1;
@@ -533,54 +679,115 @@ static int run_decode_probe(void *vdecoder, void *memadapter, const char *h264_p
             printf("[fail] SubmitVideoStreamData failed at AU %d\n", au_index);
             break;
         }
+        if (g_use_interpose) {
+            cedar_wake_sbm();
+        }
 
-        for (int step = 0; step < 16; ++step) {
-            int dr = decode_stream(dec, 0, 0, 0, dinfo.nPts);
-            if (dr == CEDAR_RES_OK || dr == CEDAR_RES_NO_BITSTREAM) {
+        int eos = (h264_path == NULL) ? 1 : 0;
+        int max_steps = 32;
+        int emitted_this_au = 0;
+        int empty_waits = 0;
+        for (int step = 0; step < max_steps; ++step) {
+            int dr = decode_stream(dec, eos, 0, 0, dinfo.nPts);
+            if (au_index < 3) {
+                int vp = valid_pic_num ? valid_pic_num(dec, 0) : -1;
+                int sbm = sbm_data_size ? sbm_data_size(dec, 0) : -1;
+                printf("[au #%d step %d] dr=%d valid_pics=%d sbm_bytes=%d\n",
+                       au_index, step, dr, vp, sbm);
+            }
+
+            CedarVideoPicture *pic = NULL;
+            while ((pic = req_pic(dec, 0)) != NULL) {
+                uint64_t now = now_us();
+                uint64_t call_dt = now - t0;
+                uint64_t e2e_dt = (frames_decoded < au_index + 1) ? (now - au_submit_us[frames_decoded]) : call_dt;
+                total_call_us += call_dt;
+                total_e2e_us += e2e_dt;
+                int lag = au_index - frames_decoded;
+                int fd_vir = (memops && memops->get_fd_by_vir && pic->pData0) ? memops->get_fd_by_vir(pic->pData0) : -1;
+                ptrdiff_t uv_off = (pic->pData0 && pic->pData1) ? (pic->pData1 - pic->pData0) : -1;
+                if (frames_decoded < 5) {
+                    off_t dma_sz = (pic->nBufFd > 0) ? lseek(pic->nBufFd, 0, SEEK_END) : -1;
+                    struct stat st;
+                    int st_ok = (pic->nBufFd > 0 && fstat(pic->nBufFd, &st) == 0);
+                    printf("[pic #%d @ au #%d lag=%d] %dx%d stride=%d crop=(%d,%d,%d,%d) fmt=%d pts=%lld\n"
+                           "          pData0=%p pData1=%p uv_off=%td nBufFd=%d get_fd_by_vir=%d "
+                           "dma_lseek=%lld fstat_ok=%d nBufSize=%d call_dt=%llu us true_dt=%llu us\n",
+                           frames_decoded, au_index, lag, pic->nWidth, pic->nHeight, pic->nLineStride,
+                           pic->nLeftOffset, pic->nTopOffset, pic->nRightOffset, pic->nBottomOffset,
+                           pic->ePixelFormat, (long long)pic->nPts,
+                           (void *)pic->pData0, (void *)pic->pData1, uv_off,
+                           pic->nBufFd, fd_vir, (long long)dma_sz, st_ok, pic->nBufSize,
+                           (unsigned long long)call_dt, (unsigned long long)e2e_dt);
+                }
+                ret_pic(dec, pic);
+                frames_decoded++;
+                emitted_this_au++;
+            }
+
+            if (dr == CEDAR_RES_NO_BITSTREAM) {
+                if (g_use_interpose && emitted_this_au == 0 && empty_waits < 4) {
+                    empty_waits++;
+                    usleep(300);
+                    continue;
+                }
                 break;
             }
             if (dr == CEDAR_RES_UNSUPPORTED || dr < 0) {
                 printf("[fail] DecodeVideoStream returned %d\n", dr);
                 break;
             }
-        }
-        /* Flush EOS once when running the single embedded sample AU so Picture is emitted immediately. */
-        if (h264_path == NULL) {
-            decode_stream(dec, 1, 0, 0, dinfo.nPts);
-        }
-
-        CedarVideoPicture *pic = NULL;
-        while ((pic = req_pic(dec, 0)) != NULL) {
-            uint64_t dt = now_us() - t0;
-            total_us += dt;
-            int fd_vir = (memops && memops->get_fd_by_vir && pic->pData0) ? memops->get_fd_by_vir(pic->pData0) : -1;
-            ptrdiff_t uv_off = (pic->pData0 && pic->pData1) ? (pic->pData1 - pic->pData0) : -1;
-            if (frames_decoded < 3) {
-                off_t dma_sz = (pic->nBufFd > 0) ? lseek(pic->nBufFd, 0, SEEK_END) : -1;
-                struct stat st;
-                int st_ok = (pic->nBufFd > 0 && fstat(pic->nBufFd, &st) == 0);
-                printf("[pic #%d] %dx%d stride=%d crop=(%d,%d,%d,%d) fmt=%d pts=%lld\n"
-                       "          pData0=%p pData1=%p uv_off=%td nBufFd=%d get_fd_by_vir=%d "
-                       "dma_lseek=%lld fstat_ok=%d nBufSize=%d dt=%llu us\n",
-                       frames_decoded, pic->nWidth, pic->nHeight, pic->nLineStride,
-                       pic->nLeftOffset, pic->nTopOffset, pic->nRightOffset, pic->nBottomOffset,
-                       pic->ePixelFormat, (long long)pic->nPts,
-                       (void *)pic->pData0, (void *)pic->pData1, uv_off,
-                       pic->nBufFd, fd_vir, (long long)dma_sz, st_ok, pic->nBufSize,
-                       (unsigned long long)dt);
+            if (dr == CEDAR_RES_NO_FRAME_BUFFER) {
+                if (valid_pic_num && valid_pic_num(dec, 0) > 0) {
+                    continue;
+                }
+                break;
             }
-            ret_pic(dec, pic);
-            frames_decoded++;
+            if (h264_path == NULL && frames_decoded > 0) {
+                break;
+            }
         }
         au_index++;
+        if (pace_60fps && h264_path != NULL) {
+            usleep(16600);
+        }
     }
 
+    if (h264_path != NULL) {
+        for (int step = 0; step < 16; ++step) {
+            int dr = decode_stream(dec, 1, 0, 0, 0);
+            CedarVideoPicture *pic = NULL;
+            while ((pic = req_pic(dec, 0)) != NULL) {
+                uint64_t now = now_us();
+                uint64_t e2e_dt = (frames_decoded < au_index) ? (now - au_submit_us[frames_decoded]) : 0;
+                total_e2e_us += e2e_dt;
+                if (frames_decoded < 5) {
+                    printf("[pic #%d @ eos lag=%d] %dx%d true_dt=%llu us\n",
+                           frames_decoded, au_index - frames_decoded, pic->nWidth, pic->nHeight,
+                           (unsigned long long)e2e_dt);
+                }
+                ret_pic(dec, pic);
+                frames_decoded++;
+            }
+            if (dr == CEDAR_RES_NO_BITSTREAM || dr < 0) {
+                break;
+            }
+        }
+    }
+
+    uint64_t wall_us = now_us() - wall_start;
     if (frames_decoded > 0) {
-        printf("[ok]   decoded %d picture(s), avg submit-to-pic=%.1f us\n",
-               frames_decoded, (double)total_us / (double)frames_decoded);
+        double wall_ms = (double)wall_us / 1000.0;
+        double fps = (double)frames_decoded * 1000000.0 / (double)(wall_us ? wall_us : 1);
+        printf("[ok]   decoded %d picture(s) in %.1f ms (%.1f fps), avg per-call dt=%.1f us, avg true_dt=%.1f us\n",
+               frames_decoded, wall_ms, fps,
+               (double)total_call_us / (double)frames_decoded,
+               (double)total_e2e_us / (double)frames_decoded);
     } else {
         printf("[warn] 0 pictures emitted (AUs submitted: %d)\n", au_index);
     }
+    printf("SemTimedWait stats: calls=%lu wakes=%lu\n",
+           atomic_load(&g_sem_calls), atomic_load(&g_sem_wakes));
 
     destroy_dec(dec);
     free(file_buf);
@@ -589,6 +796,11 @@ static int run_decode_probe(void *vdecoder, void *memadapter, const char *h264_p
 
 int main(int argc, char **argv) {
     int do_decode = 0;
+    int stream_mode = 0;
+    int pace_60fps = 0;
+    int append_aud = 0;
+    int miracast_mode = 0;
+    int append_pps = 0;
     const char *h264_path = NULL;
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--decode") == 0) {
@@ -596,8 +808,20 @@ int main(int argc, char **argv) {
             if (i + 1 < argc && argv[i + 1][0] != '-') {
                 h264_path = argv[++i];
             }
+        } else if (strcmp(argv[i], "--stream-mode") == 0) {
+            stream_mode = 1;
+        } else if (strcmp(argv[i], "--pace") == 0) {
+            pace_60fps = 1;
+        } else if (strcmp(argv[i], "--aud") == 0) {
+            append_aud = 1;
+        } else if (strcmp(argv[i], "--interpose") == 0) {
+            g_use_interpose = 1;
+        } else if (strcmp(argv[i], "--miracast") == 0) {
+            miracast_mode = 1;
+        } else if (strcmp(argv[i], "--pps") == 0) {
+            append_pps = 1;
         } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
-            printf("Usage: %s [--decode [file.h264]]\n", argv[0]);
+            printf("Usage: %s [--decode [file.h264]] [--stream-mode] [--pace] [--aud] [--interpose] [--miracast] [--pps]\n", argv[0]);
             return 0;
         }
     }
@@ -665,7 +889,8 @@ int main(int argc, char **argv) {
     probe_egl();
 
     if (do_decode) {
-        return run_decode_probe(vdecoder, memadapter, h264_path);
+        return run_decode_probe(vdecoder, memadapter, h264_path, stream_mode,
+                                pace_60fps, append_aud, miracast_mode, append_pps);
     }
     return 0;
 }

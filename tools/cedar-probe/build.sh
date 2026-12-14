@@ -13,6 +13,7 @@ fi
 
 mkdir -p "$(dirname "$out")"
 zig cc -target "aarch64-linux-gnu.${glibc}" -O2 -Wall -Wextra \
-    "$root/tools/cedar-probe/cedar_probe.c" -ldl -o "$out"
+    -rdynamic \
+    "$root/tools/cedar-probe/cedar_probe.c" -ldl -lpthread -o "$out"
 
 echo "Built cedar-probe (aarch64-linux-gnu.${glibc}): $out"
