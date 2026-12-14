@@ -111,7 +111,37 @@ git checkout feat/trimui-smart-pro-s && git rebase main
 
 ---
 
-## 4. Branch Layout & Upstream Sync Workflow
+## 4. PR 3 — `backport/opennow-1.0.7` (**Opened:** [#6](https://github.com/OpenCloudGaming/OpenNOW-4Handhelds/pull/6))
+
+**PR title:** `fix: backport high-value streaming, audio, and discovery fixes from OpenNOW v1.0.7`
+
+> **Status:** Opened at [`OpenCloudGaming/OpenNOW-4Handhelds#6`](https://github.com/OpenCloudGaming/OpenNOW-4Handhelds/pull/6) (standalone, non-stacking off `main` `4d313d2` — independent of `#4` and `#5`, and merged into `dev` at `09b1aae9`).
+
+### Commits on `backport/opennow-1.0.7` (touching `opennow-core/` & `opennow-streamer/` only)
+
+| Commit | Upstream | Message & Scope |
+| --- | --- | --- |
+| `bf4f1b72` | `#1451` | `fix(streamer): leave room for repaired gap frames in media queues` — bump `ENCODED_MEDIA_QUEUE_CAPACITY` (8→32) and Linux `encoded_queue_depth` (16→32). |
+| `c2002a25` | `#1450` | `fix(streamer): run NVST FEC gap waits in parallel` — multi-gap `PendingNackRange` tracking + `poll_recovery` in `nvst.rs` and `nvst_recovery_tests.rs`. |
+| `fe2b2342` | `#1170`+`#1192`+`#1481` | `feat(streamer): add bounded NVST audio jitter buffer and playout recovery` — receive-side `AudioJitterBuffer` without mic RED / `str0m` rewrite. |
+| `25342ef3` | `#1470` | `fix(linux-video): improve decoder backlog drop and keyframe recovery gating` — generic Linux queue overflow & keyframe recovery gating (`queue.rs`, `session.rs`, `media.rs`). |
+| `f5497100` | `#1498` | `fix(linux-video): wake embedded Linux video publisher on output` — coalescing `SyncSender<()>` wakeup mailbox replacing 2 ms polling loop. |
+| `b7e72219` | `#1207`+`#1251`+`#1454`+`#1515` | `fix(linux-audio): recover after sustained output stalls and cap pw-cat backlog` — bounded ALSA/PipeWire writes, `pw-cat` backlog cap, cancellable `AudioOutput::reopen`. |
+| `95cf94e5` | `#1480` | `fix(core,streamer): use browser identity for NVIDIA WebRTC seats` — non-Windows `apply_session_client_identity` for NVIDIA WebRTC CREATE/RESUME while preserving Alliance headers. |
+| `8b175c69` | `#1512` | `fix(core): retry transient regional discovery for existing seats` — `DiscoveryRetry` + `Cancellation::sleep` across `requests.rs`, `cloudmatch.rs`, `gfn.rs`, `routing_tests.rs`. |
+
+### PR 3 Checklist
+
+- [x] `backport/opennow-1.0.7` branched cleanly off `upstream/main` (`4d313d2`) with only `opennow-core/` and `opennow-streamer/` touched
+- [x] `opennow-core` (`--no-default-features`), `opennow-streamer-core`, `opennow-streamer-platform`, and `opennow-streamer-transport` (`nvst_audio`, `recovery_tests`, `fec_`) host unit tests pass
+- [x] `cargo zigbuild --tests -p opennow-streamer-platform-linux -p opennow-streamer-platform` (`aarch64-unknown-linux-gnu.2.36` on `backport/opennow-1.0.7` and `.2.31` on `dev` with CedarX) compiles Linux tests cleanly
+- [x] `./build.sh` (R36S) and `./build.sh trimui` cross-compile cleanly on both `backport/opennow-1.0.7` and `dev`
+- [x] Trimui Smart Pro S on-device smoke test passes
+- [x] Pushed `backport/opennow-1.0.7` to `origin` (`dasannikov/OpenNOW-4Handhelds`) and opened standalone PR [`#6`](https://github.com/OpenCloudGaming/OpenNOW-4Handhelds/pull/6)
+
+---
+
+## 5. Branch Layout & Upstream Sync Workflow
 
 ### Remotes & Branches
 
