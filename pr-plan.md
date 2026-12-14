@@ -1,24 +1,23 @@
 # Upstream PR Plan (`OpenCloudGaming/OpenNOW-4Handhelds`)
 
-This document tracks how work in `opennow-trimui` maps cleanly back to upstream pull requests against [`OpenCloudGaming/OpenNOW-4Handhelds`](https://github.com/OpenCloudGaming/OpenNOW-4Handhelds) (`upstream/main`, currently `4d313d2`).
+This document tracks how work in [`dasannikov/OpenNOW-4Handhelds`](https://github.com/dasannikov/OpenNOW-4Handhelds) maps cleanly back to upstream pull requests against [`OpenCloudGaming/OpenNOW-4Handhelds`](https://github.com/OpenCloudGaming/OpenNOW-4Handhelds) (`upstream/main`, currently `4d313d2`), as well as selective backports from [`OpenCloudGaming/OpenNOW`](https://github.com/OpenCloudGaming/OpenNOW) (`opennow/main`).
 
 ---
 
 ## 1. Upstream Target & Local-Only Exclusions
 
-* **Upstream base:** `upstream/main` (`4d313d2`)
-* **Local-only files (never cherry-pick into upstream PRs):**
+* **Upstream base:** `upstream/main` (`4d313d2`) — mirrored directly on local `main` (never commit directly to `main`).
+* **Local-only files (kept on `dev` only, never merged into PR branches):**
   * `AGENTS.md`
   * `plan.md`
   * `pr-plan.md`
-  * `docs/device-tg5050.md` (to be added in M1 on-device recon)
+  * `docs/device-tg5050.md`
+  * `scripts/deploy.sh`
   * `scripts/probe-tg5050.sh`
   * `tools/cedar-probe/`
-* **Local-only commits:**
-  * `134ff76` — `docs: add Trimui Smart Pro S porting plan and agent guidelines`
-  * `8f70770` — `docs: add upstream PR plan for OpenNOW-4Handhelds`
-  * `c00b950` — `docs: update plan.md progress and track macOS SDL2 fix in pr-plan.md`
-  * `8075f8f` — `chore(tools): add TG5050 SSH probe script and standalone cedar-probe`
+* **Local-only commits on `dev` (ahead of `feat/trimui-smart-pro-s`):**
+  * `adc5e1eb` — `chore(tools): add TG5050 deploy script, SSH probe, and standalone cedar-probe`
+  * `1ee5dfa7` — `docs: add Trimui Smart Pro S porting plans, device recon, and agent guidelines`
 
 ---
 
@@ -26,25 +25,26 @@ This document tracks how work in `opennow-trimui` maps cleanly back to upstream 
 
 **Proposed PR title:** `feat: add Trimui Smart Pro S (16:9 / 720p) target, display-aware defaults, and OpenH264 fallback`
 
-### Commits Ready on `origin/main`
+### Commits Ready on `feat/trimui-smart-pro-s`
 
 | Commit | Message | Scope & Key Files |
 | --- | --- | --- |
-| `c114adc` | `feat(handheld): infer default resolution and aspect ratio from display` | `opennow-handheld/src/settings.rs`, `app.rs`, `main.rs` — infer default `aspectRatio` & GeForce NOW resolution from detected `window.width × window.height` (keeping 4:3 defaults on `640×480` panels and selecting `1280x720` / `16:9` on `1280×720` panels); add display size to `render_choices()`; remove hardcoded `profile.vsync = true;` override; change desktop `--window` default to `1280×720` (with `--size WxH`); 6 unit tests. |
-| `2c84c1d` | `feat(streamer): enable bundled OpenH264 software fallback for embedded Linux` | `opennow-streamer/crates/opennow-streamer-platform/src/linux_backend.rs`, `media.rs` — wire `MediaSession::spawn_embedded_openh264` for H.264 8-bit 4:2:0 SDR when no hardware decoder is available (and hardware was not explicitly forced), plus explicit `"openh264"` backend selection & unit tests. |
-| `ee68a33` | `build: add Trimui Smart Pro S target, additive launcher, and deploy script` | `build.sh`, `opennow-handheld/OpenNOW.sh`, `opennow-handheld/stream.trimui.json`, `scripts/collect_licenses.py`, `scripts/deploy.sh`, `.gitignore` — add `./build.sh trimui` (preserving `./build.sh` R36S default), macOS `cargo-zigbuild` CMake/pkg-config isolation, `--no-bundled-licenses`, additive KNULLI/Stock PortMaster + `/dev/cedar_dev` + `/dev/dma_heap/*` + `/usr/trimui/lib` launcher paths, and SSH/rsync deploy script. |
-| `6f80584` | `fix(handheld): fall back to desktop OpenGL 2.1 and discover macOS SDL2` | `opennow-handheld/src/sdl.rs` — add macOS `libSDL2` dylib discovery and pre-window desktop OpenGL 2.1 (`GL_CONTEXT_PROFILE_COMPATIBILITY`) fallback when OpenGL ES window creation is unavailable. |
-| *(uncommitted)* | `fix(streamer): enable rustls-tls-webpki-roots fallback for NVST RTSPS` | `opennow-streamer/Cargo.toml`, `Cargo.lock` — add `rustls-tls-webpki-roots` alongside `rustls-tls-native-roots` on `tungstenite` so NVST RTSPS succeeds on embedded Linux targets with empty `/etc/ssl/certs`. |
-| *(uncommitted)* | `chore(deploy): support Stock OS tar-over-SSH, MainUI launch.sh, and Trimui gamepad mapping` | `scripts/deploy.sh` — Stock OS `/mnt/UDISK/Apps/OpenNOW`, Dropbear `tar`-over-SSH fallback, and Nintendo-labeled `SDL_GAMECONTROLLERCONFIG` for `TRIMUI Player1`. |
+| `b74109a7` | `feat(handheld): infer default resolution and aspect ratio from display` | `opennow-handheld/src/settings.rs`, `app.rs`, `main.rs` — infer default `aspectRatio` & GeForce NOW resolution from detected `window.width × window.height` (keeping 4:3 defaults on `640×480` panels and selecting `1280x720` / `16:9` on `1280×720` panels); add display size to `render_choices()`; remove hardcoded `profile.vsync = true;` override; change desktop `--window` default to `1280×720` (with `--size WxH`); 6 unit tests. |
+| `10e5f6eb` | `feat(streamer): enable bundled OpenH264 software fallback for embedded Linux` | `opennow-streamer/crates/opennow-streamer-platform/src/linux_backend.rs`, `media.rs` — wire `MediaSession::spawn_embedded_openh264` for H.264 8-bit 4:2:0 SDR when no hardware decoder is available (and hardware was not explicitly forced), plus explicit `"openh264"` backend selection & unit tests. |
+| `6641d294` | `build: add Trimui Smart Pro S target and additive launcher` | `.gitignore`, `build.sh`, `opennow-handheld/OpenNOW.sh`, `opennow-handheld/stream.trimui.json`, `scripts/collect_licenses.py` — add `./build.sh trimui` (preserving `./build.sh` R36S default), macOS `cargo-zigbuild` CMake/pkg-config isolation, `--no-bundled-licenses`, and additive KNULLI/Stock PortMaster + `/dev/cedar_dev` + `/dev/dma_heap/*` + `/usr/trimui/lib` launcher paths. |
+| `c894994b` | `fix(handheld): fall back to desktop OpenGL 2.1 and discover macOS SDL2` | `opennow-handheld/src/sdl.rs` — add macOS `libSDL2` dylib discovery and pre-window desktop OpenGL 2.1 (`GL_CONTEXT_PROFILE_COMPATIBILITY`) fallback when OpenGL ES window creation is unavailable. |
+| `cec717d9` | `fix(streamer): enable rustls-tls-webpki-roots fallback for NVST RTSPS` | `opennow-streamer/Cargo.toml`, `Cargo.lock` — add `rustls-tls-webpki-roots` alongside `rustls-tls-native-roots` on `tungstenite` so NVST RTSPS succeeds on embedded Linux targets with empty `/etc/ssl/certs`. |
 
-> **Pre-PR Decision:** Before submitting PR 1 upstream, decide whether `scripts/deploy.sh` should stay in `opennow-trimui` only (omit or drop in the PR branch) or be included upstream as a generic Trimui/SSH helper. Also verify whether `AGENTS.md` / `plan.md` / `pr-plan.md` remain excluded from the cherry-pick branch.
+> **Note:** Personal SSH deploy tooling (`scripts/deploy.sh`, including Stock OS `tar`-over-SSH and `TRIMUI Player1` `SDL_GAMECONTROLLERCONFIG`) is intentionally kept local-only on `dev` (`adc5e1eb`) rather than on `feat/trimui-smart-pro-s`.
 
-### Assemble PR 1 Branch
+### PR 1 Branch Status & Sync
+
+`feat/trimui-smart-pro-s` is already branched cleanly off `main` (`4d313d2`) with zero local-only files. To update it when `upstream/main` advances:
 
 ```bash
 git fetch upstream
-git checkout -b feat/trimui-smart-pro-s upstream/main
-git cherry-pick c114adc 2c84c1d ee68a33 6f80584
+git checkout main && git merge --ff-only upstream/main
+git checkout feat/trimui-smart-pro-s && git rebase main
 ```
 
 ### R36S / RK3326 Non-Regression Guarantees
@@ -62,7 +62,7 @@ git cherry-pick c114adc 2c84c1d ee68a33 6f80584
 - [x] Local macOS `1280×720` (16:9) & `640×480` (4:3) desktop smoke tests pass (`opennow-handheld` + `opennow-core`)
 - [x] M1 on-device SSH recon ([docs/device-tg5050.md](docs/device-tg5050.md)): confirmed Stock OS `glibc 2.33` (`OPENNOW_GLIBC=2.31` in `build.sh` is binary-compatible; optionally bump to `2.33` if targeting Stock OS only)
 - [x] M2 on-device smoke test on Trimui Smart Pro S: `1280×720` fullscreen UI, auth & 139-game library, live 720p60 OpenH264 software stream (`Dragon's Dogma 2`, `~142 MB` total RSS), and `TRIMUI Player1` A/B/X/Y mapping (`Select + X` opens Session Menu; binding SDL `guide` / `MENU` deferred to M4)
-- [ ] Rebase/cherry-pick onto latest `upstream/main` and verify clean diff without local-only docs
+- [x] Assemble clean `feat/trimui-smart-pro-s` branch off `upstream/main` (`4d313d2`) without local-only docs/tools (re-verify diff when submitting PR)
 
 ---
 
@@ -92,13 +92,32 @@ git cherry-pick c114adc 2c84c1d ee68a33 6f80584
 
 ---
 
-## 4. Upstream Sync & Maintenance Workflow
+## 4. Branch Layout & Upstream Sync Workflow
 
-When `OpenCloudGaming/OpenNOW-4Handhelds` advances or new upstreamable commits land on `opennow-trimui`:
+### Remotes & Branches
 
-1. Fetch upstream:
+* **`origin`** (`dasannikov/OpenNOW-4Handhelds`) — personal fork of `OpenCloudGaming/OpenNOW-4Handhelds`.
+* **`upstream`** (`OpenCloudGaming/OpenNOW-4Handhelds`, push disabled) — direct upstream for handheld changes and PR targets.
+* **`opennow`** (`OpenCloudGaming/OpenNOW`, `--no-tags`, push disabled) — read-only parent desktop repo (`native/opennow-core/`, `native/opennow-streamer/`), used to selectively backport core/streamer fixes.
+
+| Branch | Purpose |
+| --- | --- |
+| `main` | Clean fast-forward mirror of `upstream/main` (`4d313d2`). Never commit directly here. |
+| `feat/trimui-smart-pro-s` | PR 1 branch off `main` — upstreamable Trimui 16:9/720p, OpenH264, build/launcher, and TLS fixes. |
+| `feat/allwinner-cedarc` | PR 2 branch (M3) — Allwinner CedarX (`libcedarc` / `libvdecoder`) hardware decoder backend. |
+| `backport/opennow-*` | Dedicated branch(es) off `main` for selective path-mapped backports (`native/opennow-*` → `opennow-*`) from `opennow/main`. |
+| `dev` | Daily working & integration branch combining feature/backport branches with local-only docs and tools (`AGENTS.md`, `plan.md`, `pr-plan.md`, `docs/device-tg5050.md`, `scripts/deploy.sh`, `scripts/probe-tg5050.sh`, `tools/cedar-probe/`). |
+
+### Syncing Remotes
+
+1. Fetch upstream and parent `OpenNOW`:
    ```bash
    git fetch upstream
+   git fetch opennow main
    ```
-2. Update `main` in `opennow-trimui` (merge or rebase carefully, keeping local docs separate) and record any new upstreamable commit hashes in the PR 1 / PR 2 tables above.
-3. Keep `tools/cedar-probe` either in a separate commit (or local-only if not meant for upstream) so `feat/allwinner-cedarc-decoder` stays focused on production code.
+2. Fast-forward `main` when `upstream/main` advances, then rebase feature/backport branches and merge/rebase `dev`:
+   ```bash
+   git checkout main && git merge --ff-only upstream/main && git push origin main
+   ```
+3. To backport fixes from `OpenCloudGaming/OpenNOW`, branch `backport/opennow-<tag>` off `main`, apply path-mapped patches (`native/opennow-core` → `opennow-core`, `native/opennow-streamer` → `opennow-streamer`), verify builds/tests, and integrate into `dev`.
+4. Keep `tools/cedar-probe/` and local docs on `dev` so `feat/trimui-smart-pro-s` and `feat/allwinner-cedarc` stay strictly PR-ready.

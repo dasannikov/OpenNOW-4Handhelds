@@ -29,12 +29,13 @@ This repository ports [OpenCloudGaming/OpenNOW-4Handhelds](https://github.com/Op
    - Add KNULLI / Trimui PortMaster paths as extra `elif` branches rather than replacing existing dArkOS paths.
    - Check `/dev/cedar_dev` and `/dev/dma_heap` alongside `/dev/vpu_service`.
 
-6. **Clean, Atomic, Semantic Commits (PR-Split Friendly)**
+6. **Branch Workflow & Clean, Atomic, Semantic Commits (PR-Split Friendly)**
+   - Never commit directly to `main` (it mirrors `upstream/main`).
+   - Develop upstreamable code on feature/backport branches off `main` (`feat/trimui-smart-pro-s`, `feat/allwinner-cedarc`, `backport/opennow-*`), and keep local planning/device-recon docs and tools (`plan.md`, `pr-plan.md`, `AGENTS.md`, `docs/device-tg5050.md`, `scripts/deploy.sh`, `scripts/probe-tg5050.sh`, `tools/cedar-probe/`) on `dev` in **separate commits** so PR branches stay clean.
    - Use semantic commit messages (`feat:`, `fix:`, `build:`, `docs:`, `refactor:`).
-   - Keep local planning/device-recon docs (`plan.md`, `pr-plan.md`, `AGENTS.md`, `docs/device-tg5050.md`) in **separate commits** from upstreamable code changes so cherry-picking into a public fork PR (`feat/trimui-smart-pro-s` off `upstream/main`) is clean.
-   - Structure upstreamable work into two focused PRs (tracked in [pr-plan.md](pr-plan.md)):
-     - **PR 1:** Display-aware resolution/aspect-ratio selection + multi-device build/launcher support (Trimui & KNULLI).
-     - **PR 2:** Allwinner A523 CedarX (`libcedarc` / `libvdecoder`) hardware decoder backend.
+   - Structure upstreamable work into focused PRs (tracked in [pr-plan.md](pr-plan.md)):
+     - **PR 1 (`feat/trimui-smart-pro-s`):** Display-aware resolution/aspect-ratio selection + multi-device build/launcher support (Trimui & KNULLI).
+     - **PR 2 (`feat/allwinner-cedarc`):** Allwinner A523 CedarX (`libcedarc` / `libvdecoder`) hardware decoder backend.
 
 7. **Keep Plans Updated (`plan.md` & `pr-plan.md`)**
    - Proactively update [plan.md](plan.md) (`- [x]` / `- [ ]` checkboxes, host/device status, discoveries, and resolved risks) whenever a milestone task, device target, or workaround is completed — without waiting to be asked.
