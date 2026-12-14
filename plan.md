@@ -101,6 +101,12 @@
 * [ ] Add optional Wi-Fi power-save disable during streams (`iw dev wlan0 set power_save off` with marker file + guaranteed restore on exit/crash) and note Bluetooth 5 GHz coexistence.
 * [ ] Verify battery icon readout (`/sys/class/power_supply`) and artwork cache memory budget under 1 GB RAM.
 
+#### Battery & Power Optimization Roadmap
+Baseline idle/home telemetry on `10.0.0.29` (`54.9°C` CPU temp even at `52/255` backlight) identified DDR locked at `1200 MHz` `performance`, `com.trimui.cpusave.sh 0` pinning `policy0` min frequency at `1032 MHz`, `ondemand` boosting `policy4` to `1.68–2.16 GHz`, and continuous 60 FPS UI redraws:
+* [ ] **Tier 1 — Reversible Streaming Power Profile in Stock `launch.sh` (`scripts/deploy.sh`):** Pause `com.trimui.cpusave.sh` (`SIGSTOP`/`SIGCONT`), switch `policy0` (`408–1224 MHz`) and `policy4` (`408–1200 MHz`) to `schedutil`, switch `3120000.dmcfreq` to dynamic scaling (`sunxi_actmon` / `simple_ondemand` with `480 MHz` safe floor), cap `1800000.gpu` at `300 MHz`, and support optional `OPENNOW_LED_OFF=1`, with an idempotent `trap` restoring all original sysfs state on exit.
+* [ ] **Tier 2 — OpenNOW Render-Loop & Wakeup Optimizations (upstreamable):** Skip redundant GLES redraws when no new video frame or UI change has arrived (especially at 30 fps streaming), use event-driven / low-Hz UI refresh when idle on Home/Settings, and audit short polling sleeps (`nvst.rs`, `audio.rs`, `cedarc.rs` `300 µs` backoff) plus selective backport of upstream `OpenNOW` `v1.0.7` (`#1498`) wake fixes.
+* [ ] **Tier 3 — Hardware Display Engine Direct Scanout (long-term):** Investigate `sunxi-drm` NV12 hardware overlay plane in `drm_scanout.rs` so Mali-G57 stays completely idle during video playback.
+
 ### M5 — Packaging, Release & Upstream Sync
 * [ ] Produce reproducible release zip for KNULLI (PortMaster) and/or Stock (`Apps/OpenNOW/`), including third-party license collection (`scripts/collect_licenses.py`).
 * [ ] Update `README.md` with Trimui installation/build steps and follow the upstream PR plan in [pr-plan.md](pr-plan.md).
