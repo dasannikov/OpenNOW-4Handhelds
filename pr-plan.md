@@ -70,7 +70,7 @@ git checkout feat/trimui-smart-pro-s && git rebase main
 - [x] `./build.sh trimui` and `./build.sh` (R36S) both cross-compile cleanly
 - [x] Local macOS `1280×720` (16:9) & `640×480` (4:3) desktop smoke tests pass (`opennow-handheld` + `opennow-core`)
 - [x] M1 on-device SSH recon ([docs/device-tg5050.md](docs/device-tg5050.md)): confirmed Stock OS `glibc 2.33` (`OPENNOW_GLIBC=2.31` in `build.sh` is binary-compatible; optionally bump to `2.33` if targeting Stock OS only)
-- [x] M2 on-device smoke test on Trimui Smart Pro S: `1280×720` fullscreen UI, auth & 139-game library, live 720p60 OpenH264 software stream (`Dragon's Dogma 2`, `~142 MB` total RSS), and `TRIMUI Player1` A/B/X/Y mapping (Select/Start & SDL `guide`/`MENU` fixed in `da94b90f`; pending on-device confirmation)
+- [x] M2 on-device smoke test on Trimui Smart Pro S: `1280×720` fullscreen UI, auth & 139-game library, live 720p60 OpenH264 software stream (`Dragon's Dogma 2`, `~142 MB` total RSS), and `TRIMUI Player1` A/B/X/Y mapping (Select/Start, SDL `guide`/`MENU`, and A/B/X/Y all verified on device in `da94b90f`)
 - [x] Assemble clean `feat/trimui-smart-pro-s` branch off `upstream/main` (`4d313d2`) without local-only docs/tools (re-verify diff when submitting PR)
 
 ---

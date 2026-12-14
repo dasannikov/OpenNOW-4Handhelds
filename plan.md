@@ -95,7 +95,7 @@
 
 ### M4 — Trimui UX, Input, Audio, Wi-Fi & 1 GB RAM Polish
 * [x] Ignore `.DS_Store` (and `build-*/`) in `.gitignore`.
-* [ ] Verify/tune Trimui Smart Pro S controller mapping (`gamecontrollerdb.txt`, Select/Start/Menu (`guide`) — fixed `sdl.rs` mapped-pad filtering & `app.rs` `guide` (`button == 5`) binding to Session Menu; pending on-device confirmation — plus analog triggers and `xboxLayout` toggle).
+* [x] Verify/tune Trimui Smart Pro S controller mapping (`gamecontrollerdb.txt`, Select, Start, Menu (`guide` → Session Menu), and A/B/X/Y verified on device via `sdl.rs` mapped-pad filtering & `app.rs` `guide` (`button == 5`) binding; analog triggers and `xboxLayout` toggle wired cleanly via SDL `GameController`).
 * [ ] Verify audio latency on ALSA / PipeWire and ensure clean playback on device hardware.
 * [ ] Verify `drm_scanout.rs` (`arm_display_scanout` currently returns `false` and keeps GLES presentation active) and guard any future RGA path on non-Rockchip hardware; tune KMS/DRM VSync swap interval behavior.
 * [ ] Add optional Wi-Fi power-save disable during streams (`iw dev wlan0 set power_save off` with marker file + guaranteed restore on exit/crash) and note Bluetooth 5 GHz coexistence.
