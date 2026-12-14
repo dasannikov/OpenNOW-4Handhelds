@@ -48,6 +48,9 @@ This document tracks how work in [`dasannikov/OpenNOW-4Handhelds`](https://githu
 | `c894994b` | `fix(handheld): fall back to desktop OpenGL 2.1 and discover macOS SDL2` | `opennow-handheld/src/sdl.rs` — add macOS `libSDL2` dylib discovery and pre-window desktop OpenGL 2.1 (`GL_CONTEXT_PROFILE_COMPATIBILITY`) fallback when OpenGL ES window creation is unavailable. |
 | `cec717d9` | `fix(streamer): enable rustls-tls-webpki-roots fallback for NVST RTSPS` | `opennow-streamer/Cargo.toml`, `Cargo.lock` — add `rustls-tls-webpki-roots` alongside `rustls-tls-native-roots` on `tungstenite` so NVST RTSPS succeeds on embedded Linux targets with empty `/etc/ssl/certs`. |
 | `da94b90f` | `fix(handheld): preserve mapped Select/Start buttons and bind Guide/Menu to session overlay` | `opennow-handheld/src/sdl.rs`, `app.rs` — inspect `SDL_GameControllerMapping` bindings (`MappedButtons` + `bound_mask`), stop dropping controller `back`/`start` (`4`/`6`) on mapped pads or non-RK3326 pads (`<= 16` buttons), bind SDL `guide` (`button == 5`) alongside R36S FN (`button == 16`) for the Session Menu, and add 6 unit tests. |
+| `f0a69157` | `fix(handheld): derive missing aspect ratio from saved resolution` | `opennow-handheld/src/settings.rs` — CodeRabbit review on #4: a missing/empty `aspectRatio` is derived from the valid saved `resolution` before falling back to the display aspect (e.g. `1280x720` on a `640×480` panel stays `16:9`); 1 unit test. |
+| `9d06d6f1` | `fix(streamer): honor audio device and join workers in openh264 startup` | `opennow-streamer-platform/src/media.rs`, `opennow-streamer-platform-linux/src/audio.rs` — CodeRabbit review on #4: pass the selected audio output to bundled playback via additive `Speaker::open_device()` (`Speaker::open()` unchanged), and close queues + join started workers when the audio/speaker thread fails to spawn. |
+| `f3cf4d8f` | `fix(streamer): convert openh264 frames with signaled range and matrix` | `opennow-streamer-platform/src/h264.rs`, `media.rs` — CodeRabbit review on #4: parse SPS VUI `video_full_range_flag` / `matrix_coefficients`, normalize limited range before the matrix (default limited BT.709 when unsignaled), and report the matrix used in the RGBA frame descriptor; 3 unit tests. |
 
 > **Note:** Personal SSH deploy tooling (`scripts/deploy.sh`, including Stock OS `tar`-over-SSH and `TRIMUI Player1` `SDL_GAMECONTROLLERCONFIG`) is intentionally kept local-only on `dev` (`aa67779b`, `ce3f3091`) rather than on `feat/trimui-smart-pro-s`.
 
@@ -77,6 +80,8 @@ git checkout feat/trimui-smart-pro-s && git rebase main
 - [x] M1 on-device SSH recon ([docs/device-tg5050.md](docs/device-tg5050.md)): confirmed Stock OS `glibc 2.33` (`OPENNOW_GLIBC=2.31` in `build.sh` is binary-compatible; optionally bump to `2.33` if targeting Stock OS only)
 - [x] M2 on-device smoke test on Trimui Smart Pro S: `1280×720` fullscreen UI, auth & 139-game library, live 720p60 OpenH264 software stream (`Dragon's Dogma 2`, `~142 MB` total RSS), and `TRIMUI Player1` A/B/X/Y mapping (Select/Start, SDL `guide`/`MENU`, and A/B/X/Y all verified on device in `da94b90f`)
 - [x] Assemble clean `feat/trimui-smart-pro-s` branch off `upstream/main` (`4d313d2`) without local-only docs/tools (re-verify diff when submitting PR)
+- [x] Address CodeRabbit review on #4 (`f0a69157`, `9d06d6f1`, `f3cf4d8f`): host tests pass (`opennow-handheld` settings `7 passed`, `opennow-streamer-platform` `132 passed; 3 ignored`) and `cargo zigbuild --tests -p opennow-streamer-platform` compiles for Linux
+- [ ] Re-verify OpenH264 colors (black level / saturation) on the Trimui Smart Pro S after `f3cf4d8f`, then push `feat/trimui-smart-pro-s` and rebase `feat/allwinner-cedarc` (#5) onto it
 
 ---
 
