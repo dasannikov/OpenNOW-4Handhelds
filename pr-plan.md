@@ -21,9 +21,11 @@ This document tracks how work in [`dasannikov/OpenNOW-4Handhelds`](https://githu
 
 ---
 
-## 2. PR 1 — `feat/trimui-smart-pro-s`
+## 2. PR 1 — `feat/trimui-smart-pro-s` *(Held until M3 CedarX hardware decode is verified on device)*
 
 **Proposed PR title:** `feat: add Trimui Smart Pro S (16:9 / 720p) target, display-aware defaults, and OpenH264 fallback`
+
+> **Status:** Branch `feat/trimui-smart-pro-s` is assembled and pushed, **held intentionally** until M3 (`feat/allwinner-cedarc`) hardware decode is validated on the Trimui Smart Pro S so upstream receives full hardware-accelerated Trimui support (either as PR 1 + PR 2 together or PR 1 immediately followed by PR 2).
 
 ### Commits Ready on `feat/trimui-smart-pro-s`
 
@@ -66,28 +68,30 @@ git checkout feat/trimui-smart-pro-s && git rebase main
 
 ---
 
-## 3. PR 2 — `feat/allwinner-cedarc-decoder`
+## 3. PR 2 — `feat/allwinner-cedarc`
 
 **Proposed PR title:** `feat(linux-video): add Allwinner CedarX (libcedarc) hardware decoder backend`
 
-### Planned Scope (M3–M4)
+### Commits Ready on `feat/allwinner-cedarc` (stacked on `feat/trimui-smart-pro-s`)
 
-* **`opennow-streamer-platform-linux/src/video/cedarc.rs`** (additive module alongside `video/mpp.rs`):
-  * Dynamically load `libvdecoder.so` / `libvideoengine.so` via `libloading` (`RTLD_GLOBAL`) + `AddVDPluginSingle`.
-  * Implement `VideoDecoder` outputting `DecodedVideoFrame::DmaBuf` (`NV12` / `nBufFd`) directly into `frame_producer/gles.rs` (`EGL_EXT_image_dma_buf_import` → `GL_TEXTURE_EXTERNAL_OES`).
-  * Apply A523-verified mitigations if needed from M3 `tools/cedar-probe` (e.g., thin C shim for `SemTimedWait` interpose and/or SBM PPS-suffix flush).
-* **Backend selection & capability probing** (`session.rs`, `capability.rs`, `video/mod.rs`):
-  * Add `DecoderBackend::CedarC` and `DecoderPreference::CedarCOnly`, probed ahead of `Mpp` / `V4l2` with clean fallback to software decode on failure.
-* **Scanout & non-Rockchip guard** (`drm_scanout.rs` / M4):
-  * Ensure Rockchip RGA / portrait-panel scanout paths stay disabled on non-Rockchip hardware so Mali-G57 remains on the GLES presentation path.
-* **Optional M4 polish** (either part of PR 2 or a small follow-up PR if cleaner):
-  * Trimui controller / `MENU` button handling and Wi-Fi `power_save` restoration if generalized cleanly.
+| Commit | Message | Scope & Key Files |
+| --- | --- | --- |
+| `898d881f` | `feat(linux-video): add Allwinner CedarX (libcedarc) hardware decoder backend` | `opennow-streamer/crates/opennow-streamer-platform-linux/src/video/{cedarc_ffi,cedarc,mod}.rs`, `capability.rs`, `session.rs`, `opennow-streamer/crates/opennow-streamer-platform/src/{linux_backend,media}.rs` — `sun55iw3p1` CedarC FFI + layout tests, dynamic `dlopen(..., RTLD_GLOBAL)` loader (`AddVDPlugin`), zero-copy `DmaBufFrame` (`nBufFd` / `get_fd_by_vir`) + CPU NV12 fallback, `DecoderBackend::CedarC` / `DecoderPreference::CedarCOnly`, and unit tests preserving Rockchip MPP & OpenH264 fallback. |
+
+### Remaining M3–M4 Work
+
+* **On-device `tools/cedar-probe --decode` validation** on Trimui Smart Pro S (confirming `nBufFd` export, submit-to-picture latency, and whether `SemTimedWait` interpose or SBM PPS-suffix flush is needed on A523).
+* **Scanout & non-Rockchip guard** (`drm_scanout.rs` / M4): ensure Rockchip RGA / portrait-panel scanout paths stay disabled on non-Rockchip hardware so Mali-G57 remains on the GLES presentation path.
+* **Optional M4 polish** (either part of PR 2 or a small follow-up PR if cleaner): Trimui controller / `MENU` button handling and Wi-Fi `power_save` restoration if generalized cleanly.
 
 ### PR 2 Pre-Submission Checklist
 
-- [ ] `tools/cedar-probe` validates A523 `libvdecoder.so` struct ABI (`_Static_assert`), `nBufFd` export, and latency
+- [x] `cedarc_ffi.rs` + `cedarc.rs` implemented and wired across `opennow-streamer-platform-linux` & `opennow-streamer-platform` (`898d881f`)
+- [x] `opennow-streamer-platform` host tests and `cargo zigbuild --tests` (`aarch64-unknown-linux-gnu.2.31`) compile cleanly
+- [x] `./build.sh trimui` and `./build.sh` (R36S) cross-compile cleanly
+- [ ] `tools/cedar-probe --decode` validates A523 `libvdecoder.so` struct ABI (`_Static_assert`), `nBufFd` export, and latency on device
 - [ ] Sustained 720p60 16:9 GeForce NOW stream on Trimui Smart Pro S (30+ min, CPU < 20%, RSS < 200 MB, zero DMA-BUF fd leaks)
-- [ ] Software fallback still works cleanly when `libvdecoder.so` or `/dev/cedar_dev` is absent
+- [ ] Software fallback verified on device when `libvdecoder.so` or `/dev/cedar_dev` is absent
 - [ ] R36S (`./build.sh` + Rockchip MPP) remains completely unaffected
 
 ---

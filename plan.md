@@ -84,13 +84,14 @@
 * [x] **M2 Exit Criteria (on physical device — Dragon's Dogma 2):** Verified fullscreen `1280×720` `KMSDRM` + Mali-G57 GLES 3.2 UI, GeForce NOW auth & 139-game library, live 720p60 NVST stream (`10,509` frames over `184s`), `~142 MB` total RSS (`130 MB` `opennow-handheld` + `12 MB` `opennow-core`, `578 MB` free), and corrected `TRIMUI Player1` A/B/X/Y mapping; observed OpenH264 CPU decode bottleneck (`local compressed-video queue reached capacity; waiting for a fresh keyframe`) motivating M3 CedarX.
 
 ### M3 — Hardware Video Decoder: Allwinner CedarX (`libcedarc` / `libvdecoder`) + Zero-Copy `DMA-BUF` → `EGLImage`
-* [ ] Build standalone `tools/cedar-probe` on A523:
-  * Verify exact CedarC struct ABI (`_Static_assert`).
+* [x] Add H.264 decode, `_Static_assert` ABI checks, `nBufFd` / `get_fd_by_vir` / `uv_offset` inspection, and µs latency timing to `tools/cedar-probe` (cross-compiled to `build-trimui/cedar-probe`).
+* [ ] Run `tools/cedar-probe --decode` on physical A523 hardware:
+  * Verify exact CedarC struct ABI (`_Static_assert`) against Stock `/usr/lib/libvdecoder.so`.
   * Test 720p60 H.264 decode and inspect `nBufFd` (`DMA-BUF` fd export).
   * Benchmark submit-to-picture latency to test for SBM 1-frame lag (PPS suffix) and `SemTimedWait` polling (`-Wl,--export-dynamic-symbol=SemTimedWait` interpose).
   * Confirm zero DMA-BUF / fd leaks across sustained runs and unclean exits.
-* [ ] Implement `opennow-streamer-platform-linux/src/video/cedarc.rs` (plus thin C shim via `cc` if `SemTimedWait` interpose is needed) implementing `VideoDecoder` and outputting `DecodedVideoFrame::DmaBuf` into `frame_producer/gles.rs` (`EGL_EXT_image_dma_buf_import` → `GL_TEXTURE_EXTERNAL_OES`).
-* [ ] Register `DecoderBackend::CedarC` ahead of `Mpp` / `V4l2` in `session.rs` and `capability.rs` (with clean fallback to software decode on failure).
+* [x] Implement `opennow-streamer-platform-linux/src/video/cedarc_ffi.rs` and `cedarc.rs` (`DecoderBackend::CedarC`) implementing `VideoDecoder` with dynamic `dlopen(..., RTLD_GLOBAL)` loading, zero-copy `DecodedVideoFrame::DmaBuf` (`NV12` → `frame_producer/gles.rs` `EGL_EXT_image_dma_buf_import`), and CPU NV12 fallback (`OPENNOW_CEDARC_COPY=1` or when `nBufFd` unavailable). *(Thin C `SemTimedWait` shim deferred unless A523 latency probing shows it is needed.)*
+* [x] Register `DecoderBackend::CedarC` ahead of `Mpp` / `V4l2` in `session.rs`, `capability.rs`, `linux_backend.rs`, and `media.rs` (with unit tests and clean fallback to software decode on failure).
 * [ ] **M3 Exit Criteria:** Sustained 720p60 16:9 GeForce NOW stream on Trimui Smart Pro S with CPU < 20%, RSS < 200 MB, low latency, and zero DMA-BUF leaks over 30+ minutes.
 
 ### M4 — Trimui UX, Input, Audio, Wi-Fi & 1 GB RAM Polish
