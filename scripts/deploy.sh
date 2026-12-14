@@ -85,7 +85,7 @@ else
         --exclude='data' \
         --exclude='log.txt' \
         --exclude='stream.json' \
-        -cf - . | ssh "${ssh_opts[@]}" "$target" "tar -C '$dest/opennow' -xf -"
+        -cf - . | ssh "${ssh_opts[@]}" "$target" "rm -f '$dest/opennow/opennow-handheld' '$dest/opennow/opennow-core' && tar -C '$dest/opennow' -xf -"
     tr -d '\r' < "$build_dir/OpenNOW.sh" | ssh "${ssh_opts[@]}" "$target" "cat > '$dest/OpenNOW.sh'"
     if ssh "${ssh_opts[@]}" "$target" "[ ! -f '$dest/opennow/stream.json' ]"; then
         ssh "${ssh_opts[@]}" "$target" "cat > '$dest/opennow/stream.json'" < "$build_dir/opennow/stream.json"
