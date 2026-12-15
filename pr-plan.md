@@ -153,6 +153,29 @@ git checkout feat/trimui-smart-pro-s && git rebase main
 
 ---
 
+## 4a. PR 4 — `feat/trimui-icons` (**Not opened yet**)
+
+**PR title (draft):** `feat(handheld): rune duotone dock icons and trimui launcher icon`
+
+> **Status:** Local branch off `main` (`4d313d2`), merged into `dev` at `62922680`. Not pushed; PR to be opened later.
+
+| Commit | Scope | Description |
+| --- | --- | --- |
+| `8beb06d4` | asset | `feat(handheld): add trimui stock os launcher icon` — 256×256 `opennow-handheld/assets/trimui-icon.png` (green cloud on rounded white tile, transparent corners). |
+| `76e3ecae` | ui | `feat(handheld): use rune duotone icons for the home dock` — Store/Settings/Exit use Rune Icons duotone `shopping-bag`, `settings-2`, `log-out`, recoloured white + white @ 35% for the `#34383F` dock; Apache-2.0 license bundled as `assets/LICENSE-runeicons.txt`. |
+
+Local-only follow-up on `dev`: `chore(deploy): install trimui launcher icon for stock os apps` (`scripts/deploy.sh --stock` writes `trimui-icon.png` as `icon.png`, falling back to `opennow-mark.png`).
+
+### PR 4 Checklist
+
+- [x] Branched off `main`; touches only `opennow-handheld/assets/` (no code changes, file names unchanged)
+- [x] New SVGs render with `resvg 0.45.1` (the crate's pinned version) on the dock colours
+- [ ] On-device check of the dock icons on Trimui (720p) and R36S (480p)
+- [ ] Decide whether the PR should also ship stock-OS packaging (`config.json`, `launch.sh`, `icon.png`) from `./build.sh trimui`, so the launcher icon is used upstream
+- [ ] Push `feat/trimui-icons` and open the PR
+
+---
+
 ## 5. Branch Layout & Upstream Sync Workflow
 
 ### Remotes & Branches
