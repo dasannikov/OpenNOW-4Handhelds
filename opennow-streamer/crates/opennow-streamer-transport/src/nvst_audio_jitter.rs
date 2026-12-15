@@ -4,11 +4,17 @@ use std::time::{Duration, Instant};
 
 use str0m::rtp::RtpHeader;
 
+use super::nvst::{GFN_RED_PAYLOAD_TYPE, MAX_REDUNDANT_AUDIO_BLOCKS};
+
 const INITIAL_TARGET_MS: u64 = 45;
 const MAX_TARGET_MS: u64 = 200;
 const UNDERFLOW_INCREASE_MS: u64 = 20;
 const MAX_PACKETS: usize = 80;
 const MAX_PAYLOAD_BYTES: usize = 9 * 1275 + 33;
+/// Sources that a newer SSRC replaced. Their late packets are ignored.
+const RETIRED_SOURCES: usize = 4;
+/// A retired source may take over again once the current one is this quiet.
+const SOURCE_IDLE: Duration = Duration::from_secs(1);
 
 pub(crate) struct AudioPacket {
     pub header: RtpHeader,
@@ -34,6 +40,8 @@ pub(crate) struct AudioJitterBuffer {
     last_played: Option<(u32, u16)>,
     target_ms: u64,
     late_burst: bool,
+    retired_sources: VecDeque<u32>,
+    last_source_packet: Option<Instant>,
     pub stats: AudioJitterStats,
 }
 
@@ -47,6 +55,8 @@ impl AudioJitterBuffer {
             last_played: None,
             target_ms: INITIAL_TARGET_MS,
             late_burst: false,
+            retired_sources: VecDeque::with_capacity(RETIRED_SOURCES),
+            last_source_packet: None,
             stats: AudioJitterStats::default(),
         }
     }
@@ -81,8 +91,22 @@ impl AudioJitterBuffer {
         let ssrc = *packet.header.ssrc;
         let timestamp = packet.header.timestamp;
         if self.anchor.is_none_or(|(source, _, _)| source != ssrc) {
-            if self.anchor.is_some() {
+            // A late packet from a source the current one replaced must not
+            // discard the current source's audio or its adaptive target.
+            let current_active = self
+                .last_source_packet
+                .is_some_and(|last| now.saturating_duration_since(last) < SOURCE_IDLE);
+            if current_active && self.retired_sources.contains(&ssrc) {
+                self.stats.stale += 1;
+                return;
+            }
+            if let Some((previous, _, _)) = self.anchor {
                 self.stats.source_resets += 1;
+                self.retired_sources.retain(|&retired| retired != ssrc);
+                if self.retired_sources.len() == RETIRED_SOURCES {
+                    self.retired_sources.pop_front();
+                }
+                self.retired_sources.push_back(previous);
             }
             self.packets.clear();
             self.last_played = None;
@@ -90,6 +114,7 @@ impl AudioJitterBuffer {
             self.target_ms = INITIAL_TARGET_MS;
             self.late_burst = false;
         }
+        self.last_source_packet = Some(now);
         if self
             .last_played
             .is_some_and(|(played_timestamp, sequence)| {
@@ -180,13 +205,53 @@ impl AudioJitterBuffer {
 
     pub fn pop(&mut self, now: Instant) -> Option<AudioPacket> {
         let packet = self.packets.front()?;
-        if now < self.deadline(packet.header.timestamp) {
+        let due = self.deadline(
+            self.red_recovery_timestamp(packet)
+                .unwrap_or(packet.header.timestamp),
+        );
+        if now < due {
             return None;
         }
         let packet = self.packets.pop_front()?;
         self.last_played = Some((packet.header.timestamp, packet.header.sequence_number));
         Some(packet)
     }
+
+    /// Timestamp of the oldest lost packet that `next` recovers from its RED
+    /// redundancy. The receiver unpacks the recovered copies only when `next`
+    /// is released, so releasing `next` at that packet's deadline keeps the
+    /// recovered audio on its own schedule instead of one packet late.
+    fn red_recovery_timestamp(&self, next: &AudioPacket) -> Option<u32> {
+        if *next.header.payload_type != GFN_RED_PAYLOAD_TYPE {
+            return None;
+        }
+        let (_, played_sequence) = self.last_played?;
+        let missing = next.header.sequence_number.wrapping_sub(played_sequence);
+        if !(2..0x8000).contains(&missing) {
+            return None;
+        }
+        let offsets = red_timestamp_offsets(&next.payload)?;
+        // Mirrors the receiver: the newest `missing` blocks are recovered.
+        let recovered = usize::from(missing - 1).min(offsets.len());
+        let oldest = *offsets.get(offsets.len().checked_sub(recovered)?)?;
+        Some(next.header.timestamp.wrapping_sub(u32::from(oldest)))
+    }
+}
+
+/// Timestamp offsets of the redundant blocks in a RED payload (RFC 2198),
+/// oldest first. `None` when the header chain is malformed.
+fn red_timestamp_offsets(payload: &[u8]) -> Option<Vec<u16>> {
+    let mut offsets = Vec::new();
+    let mut header = 0;
+    while *payload.get(header)? & 0x80 != 0 {
+        if offsets.len() == MAX_REDUNDANT_AUDIO_BLOCKS {
+            return None;
+        }
+        let bytes = payload.get(header + 1..header + 3)?;
+        offsets.push((u16::from(bytes[0]) << 6) | (u16::from(bytes[1]) >> 2));
+        header += 4;
+    }
+    Some(offsets)
 }
 
 #[cfg(test)]
@@ -257,6 +322,105 @@ mod tests {
                 .ssrc,
             43
         );
+    }
+
+    #[test]
+    fn late_packet_from_a_superseded_source_keeps_the_current_audio() {
+        let origin = Instant::now();
+        let mut buffer = AudioJitterBuffer::new(48_000);
+        buffer.push(packet(1, 0), origin);
+        let source = |sequence, timestamp, ssrc: u32| {
+            let mut packet = packet(sequence, timestamp);
+            packet.header.ssrc = ssrc.into();
+            packet
+        };
+        buffer.push(source(100, 9_600, 43), origin + Duration::from_millis(5));
+        buffer.push(source(101, 9_840, 43), origin + Duration::from_millis(10));
+        assert_eq!(buffer.stats.source_resets, 1);
+        buffer.target_ms = 85;
+
+        buffer.push(packet(2, 240), origin + Duration::from_millis(12));
+        assert_eq!(buffer.stats.source_resets, 1);
+        assert_eq!(buffer.stats.stale, 1);
+        assert_eq!(buffer.len(), 2);
+        assert_eq!(buffer.target_ms(), 85);
+
+        // Once the current source is idle, the retired one may take over again.
+        buffer.push(
+            packet(3, 480),
+            origin + Duration::from_millis(10) + SOURCE_IDLE,
+        );
+        assert_eq!(buffer.stats.source_resets, 2);
+        assert_eq!(buffer.len(), 1);
+    }
+
+    /// A RED carrier with redundant blocks at the given timestamp offsets.
+    fn red_packet(sequence: u16, timestamp: u32, offsets: &[u16]) -> AudioPacket {
+        let mut payload = Vec::new();
+        for offset in offsets {
+            payload.extend([
+                0x80 | 111,
+                (offset >> 6) as u8,
+                ((offset & 0x3f) << 2) as u8,
+                1,
+            ]);
+        }
+        payload.push(111);
+        payload.extend(std::iter::repeat_n(0xaa, offsets.len() + 1));
+        let mut packet = packet(sequence, timestamp);
+        packet.header.payload_type = GFN_RED_PAYLOAD_TYPE.into();
+        packet.payload = Arc::from(payload);
+        packet
+    }
+
+    #[test]
+    fn red_carrier_is_released_when_the_packet_it_recovers_is_due() {
+        let origin = Instant::now();
+        let mut buffer = AudioJitterBuffer::new(48_000);
+        buffer.push(packet(10, 2400), origin);
+        buffer.push(red_packet(12, 2880, &[480, 240]), origin);
+        buffer.push(red_packet(15, 3600, &[480, 240]), origin);
+        assert_eq!(
+            buffer
+                .pop(origin + Duration::from_millis(45))
+                .unwrap()
+                .header
+                .sequence_number,
+            10
+        );
+        // Packet 11 (timestamp 2640) is lost and packet 12 carries its copy,
+        // so packet 12 is released when packet 11 is due, not 5 ms later.
+        assert!(buffer.pop(origin + Duration::from_millis(49)).is_none());
+        assert_eq!(
+            buffer
+                .pop(origin + Duration::from_millis(50))
+                .unwrap()
+                .header
+                .sequence_number,
+            12
+        );
+        // Packets 13 and 14 are lost. Packet 15 carries both, so it is due with
+        // packet 13 (timestamp 3120), 10 ms before its own deadline.
+        assert!(buffer.pop(origin + Duration::from_millis(59)).is_none());
+        assert_eq!(
+            buffer
+                .pop(origin + Duration::from_millis(60))
+                .unwrap()
+                .header
+                .sequence_number,
+            15
+        );
+    }
+
+    #[test]
+    fn plain_packet_after_a_loss_keeps_its_own_deadline() {
+        let origin = Instant::now();
+        let mut buffer = AudioJitterBuffer::new(48_000);
+        buffer.push(packet(10, 2400), origin);
+        buffer.push(packet(12, 2880), origin);
+        buffer.pop(origin + Duration::from_millis(45)).unwrap();
+        assert!(buffer.pop(origin + Duration::from_millis(54)).is_none());
+        assert!(buffer.pop(origin + Duration::from_millis(55)).is_some());
     }
 
     #[test]
