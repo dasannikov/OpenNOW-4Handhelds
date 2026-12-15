@@ -219,8 +219,10 @@ status=$?
 restore_power
 exit "$status"
 EOF
-    if [[ -f "$root/opennow-handheld/assets/opennow-mark.png" ]]; then
-        ssh "${ssh_opts[@]}" "$target" "cat > '$dest/icon.png'" < "$root/opennow-handheld/assets/opennow-mark.png"
+    stock_icon="$root/opennow-handheld/assets/trimui-icon.png"
+    [[ -f "$stock_icon" ]] || stock_icon="$root/opennow-handheld/assets/opennow-mark.png"
+    if [[ -f "$stock_icon" ]]; then
+        ssh "${ssh_opts[@]}" "$target" "cat > '$dest/icon.png'" < "$stock_icon"
     fi
     ssh "${ssh_opts[@]}" "$target" "chmod +x '$dest/launch.sh'"
 fi
