@@ -81,7 +81,7 @@ git checkout feat/trimui-smart-pro-s && git rebase main
 - [x] M2 on-device smoke test on Trimui Smart Pro S: `1280×720` fullscreen UI, auth & 139-game library, live 720p60 OpenH264 software stream (`Dragon's Dogma 2`, `~142 MB` total RSS), and `TRIMUI Player1` A/B/X/Y mapping (Select/Start, SDL `guide`/`MENU`, and A/B/X/Y all verified on device in `da94b90f`)
 - [x] Assemble clean `feat/trimui-smart-pro-s` branch off `upstream/main` (`4d313d2`) without local-only docs/tools (re-verify diff when submitting PR)
 - [x] Address CodeRabbit review on #4 (`f0a69157`, `9d06d6f1`, `f3cf4d8f`): host tests pass (`opennow-handheld` settings `7 passed`, `opennow-streamer-platform` `132 passed; 3 ignored`) and `cargo zigbuild --tests -p opennow-streamer-platform` compiles for Linux
-- [ ] Re-verify OpenH264 colors (black level / saturation) on the Trimui Smart Pro S after `f3cf4d8f`, then push `feat/trimui-smart-pro-s` and rebase `feat/allwinner-cedarc` (#5) onto it
+- [ ] Re-verify OpenH264 colors (black level / saturation) on the Trimui Smart Pro S after `f3cf4d8f`, (`feat/trimui-smart-pro-s` pushed at `f3cf4d8f`; `feat/allwinner-cedarc` rebased onto it as `c8356a7b`, `d0f54d41` and force-pushed)
 
 ---
 
@@ -95,8 +95,8 @@ git checkout feat/trimui-smart-pro-s && git rebase main
 
 | Commit | Message | Scope & Key Files |
 | --- | --- | --- |
-| `8f6e188c` | `feat(linux-video): add Allwinner CedarX (libcedarc) hardware decoder backend` | `opennow-streamer/crates/opennow-streamer-platform-linux/src/video/{cedarc_ffi,cedarc,mod}.rs`, `capability.rs`, `session.rs`, `opennow-streamer/crates/opennow-streamer-platform/src/{linux_backend,media}.rs` — `sun55iw3p1` CedarC FFI + layout tests, dynamic `dlopen(..., RTLD_GLOBAL)` loader, zero-copy `DmaBufFrame` (`nBufFd` / `get_fd_by_vir`) + CPU NV12 fallback, `DecoderBackend::CedarC` / `DecoderPreference::CedarCOnly`, and unit tests preserving Rockchip MPP & OpenH264 fallback. |
-| `4f8f75e3` | `fix(cedarc): fix VDECODE_RESULT_OK loop, load H264/H265 plugins directly, and add SemTimedWait SBM wake` | `video/cedarc.rs`, `video/mod.rs`, `platform-linux/src/lib.rs`, `platform/src/lib.rs`, `ffi/src/lib.rs`, `opennow-handheld/src/stream.rs` — `AddVDPluginSingle` for `libawh264.so`/`libawh265.so`, `VDECODE_RESULT_OK` loop fix, Miracast/IPTV 0-lag config (`common_config_flag=1`, `e_ctl_iptv_mode=2`, `holding=0`), and `SemTimedWait` futex-wake interpose (`RTLD_GLOBAL`). |
+| `c8356a7b` | `feat(linux-video): add Allwinner CedarX (libcedarc) hardware decoder backend` | `opennow-streamer/crates/opennow-streamer-platform-linux/src/video/{cedarc_ffi,cedarc,mod}.rs`, `capability.rs`, `session.rs`, `opennow-streamer/crates/opennow-streamer-platform/src/{linux_backend,media}.rs` — `sun55iw3p1` CedarC FFI + layout tests, dynamic `dlopen(..., RTLD_GLOBAL)` loader, zero-copy `DmaBufFrame` (`nBufFd` / `get_fd_by_vir`) + CPU NV12 fallback, `DecoderBackend::CedarC` / `DecoderPreference::CedarCOnly`, and unit tests preserving Rockchip MPP & OpenH264 fallback. |
+| `d0f54d41` | `fix(cedarc): fix VDECODE_RESULT_OK loop, load H264/H265 plugins directly, and add SemTimedWait SBM wake` | `video/cedarc.rs`, `video/mod.rs`, `platform-linux/src/lib.rs`, `platform/src/lib.rs`, `ffi/src/lib.rs`, `opennow-handheld/src/stream.rs` — `AddVDPluginSingle` for `libawh264.so`/`libawh265.so`, `VDECODE_RESULT_OK` loop fix, Miracast/IPTV 0-lag config (`common_config_flag=1`, `e_ctl_iptv_mode=2`, `holding=0`), and `SemTimedWait` futex-wake interpose (`RTLD_GLOBAL`). |
 
 ### Remaining M3–M4 Work
 
@@ -106,7 +106,7 @@ git checkout feat/trimui-smart-pro-s && git rebase main
 
 ### PR 2 Pre-Submission Checklist
 
-- [x] `cedarc_ffi.rs` + `cedarc.rs` implemented and wired across `opennow-streamer-platform-linux`, `opennow-streamer-platform`, `opennow-streamer-ffi`, and `opennow-handheld` (`8f6e188c`, `4f8f75e3`)
+- [x] `cedarc_ffi.rs` + `cedarc.rs` implemented and wired across `opennow-streamer-platform-linux`, `opennow-streamer-platform`, `opennow-streamer-ffi`, and `opennow-handheld` (`c8356a7b`, `d0f54d41`)
 - [x] `opennow-streamer-platform` (`130 passed; 3 ignored`) and `opennow-handheld` (`16 passed`) host tests and `cargo zigbuild --tests` (`aarch64-unknown-linux-gnu.2.31`) compile cleanly
 - [x] `./build.sh trimui` and `./build.sh` (R36S) cross-compile cleanly
 - [x] `tools/cedar-probe --decode` validated A523 `libvdecoder.so` struct ABI (`_Static_assert`), `nBufFd` / `get_fd_by_vir` NV12 DMA-BUF export (`uv_off=921600`), `367.1 fps` unpaced 720p throughput, and `7.9 ms` (`lag=0`) paced 60 fps latency with `SemTimedWait` + Miracast/IPTV config
