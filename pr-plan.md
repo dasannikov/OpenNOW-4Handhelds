@@ -157,12 +157,13 @@ git checkout feat/trimui-smart-pro-s && git rebase main
 
 **PR title (draft):** `feat(handheld): rune duotone dock icons and trimui launcher icon`
 
-> **Status:** Local branch off `main` (`4d313d2`), merged into `dev` at `62922680`. Not pushed; PR to be opened later.
+> **Status:** Local branch off `main` (`4d313d2`), merged into `dev` at `62922680` and `ca72180f`. Not pushed; PR to be opened later.
 
 | Commit | Scope | Description |
 | --- | --- | --- |
-| `8beb06d4` | asset | `feat(handheld): add trimui stock os launcher icon` — 256×256 `opennow-handheld/assets/trimui-icon.png` (green cloud on rounded white tile, transparent corners). |
+| `8beb06d4` | asset | `feat(handheld): add trimui stock os launcher icon` — `opennow-handheld/assets/trimui-icon.png` (green cloud on rounded white tile, transparent corners). |
 | `76e3ecae` | ui | `feat(handheld): use rune duotone icons for the home dock` — Store/Settings/Exit use Rune Icons duotone `shopping-bag`, `settings-2`, `log-out`, recoloured white + white @ 35% for the `#34383F` dock; Apache-2.0 license bundled as `assets/LICENSE-runeicons.txt`. |
+| `08f0b68c` | asset | `fix(handheld): size trimui launcher icon to the stock 300px grid` — 300×300 canvas with the tile at 200×200 and 50 px margins, matching `/usr/trimui/apps/*` icons; squash into `8beb06d4` before opening. |
 
 Local-only follow-up on `dev`: `chore(deploy): install trimui launcher icon for stock os apps` (`scripts/deploy.sh --stock` writes `trimui-icon.png` as `icon.png`, falling back to `opennow-mark.png`).
 
