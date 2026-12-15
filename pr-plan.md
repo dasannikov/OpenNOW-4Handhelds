@@ -134,6 +134,11 @@ git checkout feat/trimui-smart-pro-s && git rebase main
 | `b7e72219` | `#1207`+`#1251`+`#1454`+`#1515` | `fix(linux-audio): recover after sustained output stalls and cap pw-cat backlog` — bounded ALSA/PipeWire writes, `pw-cat` backlog cap, cancellable `AudioOutput::reopen`. |
 | `95cf94e5` | `#1480` | `fix(core,streamer): use browser identity for NVIDIA WebRTC seats` — non-Windows `apply_session_client_identity` for NVIDIA WebRTC CREATE/RESUME while preserving Alliance headers. |
 | `8b175c69` | `#1512` | `fix(core): retry transient regional discovery for existing seats` — `DiscoveryRetry` + `Cancellation::sleep` across `requests.rs`, `cloudmatch.rs`, `gfn.rs`, `routing_tests.rs`. |
+| `6340ee82` | review | `fix(linux-audio): use nonblocking alsa writes and bound suspend recovery` — CodeRabbit review on #6: `SND_PCM_NONBLOCK` so the 250 ms deadline and cancellation bound ALSA writes; `ESTRPIPE` resumes/prepares within the deadline or reports a stall for the bounded reopen instead of disabling a fixed `alsa:` output (matches upstream's nonblocking open; suspend handling goes beyond upstream). |
+| `08cb62ed` | review | `fix(linux-video): reject deltas at submit after a stale backlog drop` — CodeRabbit review on #6: share the submit-side `video_needs_keyframe` flag with the worker so stale-backlog recovery rejects deltas as `DroppedOldest` and the media-layer keyframe retry runs. |
+| `872d495e` | review | `fix(streamer): ignore late audio from a superseded ssrc` — CodeRabbit review on #6: retired SSRCs cannot reset the jitter buffer's queue/target while the current source is active (1 s idle handover). |
+| `5b915422` | review | `fix(linux-audio): pace speaker playback when pipewire trims pcm` — CodeRabbit review on #6: `Speaker::write` waits out a `Trimmed` chunk in real time instead of letting the bundled-decoder worker spin. |
+| `b6485d69` | review | `fix(streamer): release red carriers when the recovered packet is due` — CodeRabbit review on #6: release a RED carrier at the deadline of the oldest packet it recovers (from RED header offsets, mirroring `depacketize`). |
 
 ### PR 3 Checklist
 
@@ -143,6 +148,8 @@ git checkout feat/trimui-smart-pro-s && git rebase main
 - [x] `./build.sh` (R36S) and `./build.sh trimui` cross-compile cleanly on both `backport/opennow-1.0.7` and `dev`
 - [x] Trimui Smart Pro S on-device smoke test passes
 - [x] Pushed `backport/opennow-1.0.7` to `origin` (`dasannikov/OpenNOW-4Handhelds`) and opened standalone PR [`#6`](https://github.com/OpenCloudGaming/OpenNOW-4Handhelds/pull/6)
+- [x] Address CodeRabbit review on #6 (`6340ee82`, `08cb62ed`, `872d495e`, `5b915422`, `b6485d69`; merged into `dev` at `1ffe2e1f`): `opennow-streamer-platform-linux` tests run in an aarch64 Debian container with the ALSA fixtures (`157 passed`, 1 already failing there: `continuous_opus_rejections_disable_audio_only`) and `opennow-streamer-transport` (`334 passed`, 2 already failing: `input_write_rejection_restores_gamepad_codec_after_partial_batch`, `mjolnir_nack_sender_adapts_to_new_rtt_without_resetting_attempts`)
+- [ ] Trimui on-device audio check after the #6 review fixes (ALSA nonblocking output, suspend/resume), then push `backport/opennow-1.0.7`
 
 ---
 
