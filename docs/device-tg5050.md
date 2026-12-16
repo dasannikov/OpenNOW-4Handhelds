@@ -769,3 +769,17 @@ MISSING: /roms/ports/PortMaster
   * Stock OS runs `MainUI` from `/usr/trimui/bin` (`LD_LIBRARY_PATH=/usr/trimui/lib`, `HOME=/mnt/UDISK`) alongside `trimui_inputd`, `trimui_scened`, `trimui_osdd`, `keymon`.
   * Controller `/dev/input/event4` (`js0`) reports as `"TRIMUI Player1"` (`Bus=0003 Vendor=045e Product=028e Version=0114`, Xbox 360 USB VID/PID).
   * Built-in apps live in `/usr/trimui/apps/<App>/` (`config.json` + `launch.sh` writing `1` to `/tmp/stay_awake`); user data/UDISK partition has `/mnt/UDISK/Apps/` (empty by default), and `/mnt/sdcard` exists as SD mountpoint (no SD card currently mounted).
+
+## 8. `sunxi-drm` Overlay & Power Probe (2026-12-16)
+
+* **CRTC & Planes (`modetest -M sunxi-drm`):**
+  * Active CRTC `100` on `DSI-1` (`1280×720@60` preferred mode).
+  * Primary plane `93` (`type: Primary`, `1280×720`, `zpos` range `0..4`, `rotation` bitmask).
+  * Overlay plane `101` (`type: Overlay`, `possible_crtcs=0x1`, formats include `NV12`, `NV21`, `YU12`, `P010`, mutable `zpos` range `0..4`, `alpha`, `pixel blend mode`, signed-range `COLOR_SPACE`/`COLOR_RANGE`/`EOTF`).
+  * Overlay planes `113` and `119` (`1280×720`, RGB/AR24 formats only).
+  * Kernel `/proc/kallsyms` includes `drm_g2d_rot_blit_format_270` / `drm_g2d_rot_blit_270`; `sunxi-drm` handles `rotate=1` internally so overlay planes accept landscape `1280×720` coordinates directly.
+* **Live `dma_heap` → `sunxi-drm` NV12 Import Test:**
+  * Allocated `1280×720` NV12 (`1,382,400` bytes) from `/dev/dma_heap/system` → `drmPrimeFDToHandle` (`rc=0`, `handle=1`) → `drmModeAddFB2(NV12 1280x720)` (`rc=0`, `fb_id=168`).
+* **Wi-Fi (`aic8800_fdrv`) & Stock CPU Topology:**
+  * `/sys/module/aic8800_fdrv/parameters/`: `ps_on = Y`, `ap_uapsd_on = Y`, `dpsm = N`, `listen_itv = 0`.
+  * `/usr/trimui/bin/premainui.sh`: writes `rotate=1` / `force_rotate=0`, sets `ondemand` (`408–1200 MHz`), and keeps `cpu0`, `cpu1`, `cpu4` online (`cpu2`, `cpu3`, `cpu5`–`cpu7` offline).

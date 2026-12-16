@@ -177,6 +177,35 @@ Local-only follow-up on `dev`: `chore(deploy): install trimui launcher icon for 
 
 ---
 
+## 4b. PR 5 — `feat/drm-direct-scanout` (**Not opened yet**)
+
+**PR title (draft):** `feat(linux): enable landscape NV12 KMS overlay scanout and skip redundant GLES redraws`
+
+> **Status:** Local branch off `main` (`4d313d2`), merged into `dev` (`d4914da5`, `f579863e`) and deployed to `10.0.0.29`. Not pushed; pending live on-device stream & thermal verification before opening PR.
+
+| Commit | Scope | Description |
+| --- | --- | --- |
+| `99679e18` | streamer | `feat(linux-video): enable landscape NV12 KMS overlay direct scanout` — `drm_scanout.rs`: `arm_display_scanout` enables NV12 `Overlay` planes when CRTC dimensions match the SDL window (`can_use_direct_scanout`), raises `zpos`, sets standard enum `COLOR_ENCODING`/`COLOR_RANGE` when present, caps held buffers at `DIRECT_HELD_FRAMES = 2`, guards non-linear modifiers, fixes suspend/present mutex race, adds `OPENNOW_DRM_SCANOUT=0` opt-out and 3 unit tests. |
+| `1b27c9e2` | handheld | `perf(handheld): skip GLES redraws while KMS overlay plane is active` — `opennow-handheld/src/{app,main,stream}.rs`: suspend scanout in `NativeStream::drop` and on toast overlays, track `ScanoutPrimaryState` (spinner/last frame until live overlay frame arrives, one primary clear on entry/resume/resize, then skip `painter` & `sdl.swap()` while pacing `frame_interval`), and add 1 unit test. |
+| `35bee081` | handheld | `fix(handheld): snapshot scanout sequence after suspending overlay` — `opennow-handheld/src/app.rs`: call `stream.set_scanout_suspended(suspend)` before snapshotting `NativeStream::scanout_sequence()` into `on_suspend` so an in-flight `present_display_plane()` cannot race the resume sequence. |
+
+### R36S / RK3326 Non-Regression Guarantees
+
+* `can_use_direct_scanout` rejects mismatched CRTC/window dimensions (e.g. R36S `480×640` portrait CRTC behind a `640×480` SDL window), keeping R36S on the GLES path without Rockchip RGA.
+* `overlay_plane` strictly requires `Overlay` plane type (never falling back to Primary/Cursor planes), and `OPENNOW_DRM_SCANOUT=0` disables direct scanout immediately at runtime.
+
+### PR 5 Checklist
+
+- [x] Branched off `main` (`4d313d2`) with zero local-only files
+- [x] `opennow-handheld` host unit tests pass (`18 passed` on `dev`, `6 passed` on `feat/drm-direct-scanout`)
+- [x] `opennow-streamer-platform` host unit tests pass (`130 passed; 3 ignored` on `feat/drm-direct-scanout`; `132 passed; 3 ignored` on `dev`)
+- [x] `cargo zigbuild --tests` (`aarch64-unknown-linux-gnu.2.36` on branch and `.2.31` on `dev`) compiles cleanly with zero warnings in `drm_scanout.rs`
+- [x] `./build.sh trimui` and `./build.sh` (R36S) cross-compile cleanly and deployed to `10.0.0.29`
+- [ ] Live 720p60 GeForce NOW stream check on Trimui Smart Pro S (verify `sunxi-drm` Plane `101` orientation/color, menu suspend/resume, and battery/thermal savings)
+- [ ] Push `feat/drm-direct-scanout` and open PR after live verification
+
+---
+
 ## 5. Branch Layout & Upstream Sync Workflow
 
 ### Remotes & Branches
@@ -190,6 +219,7 @@ Local-only follow-up on `dev`: `chore(deploy): install trimui launcher icon for 
 | `main` | Clean fast-forward mirror of `upstream/main` (`4d313d2`). Never commit directly here. |
 | `feat/trimui-smart-pro-s` | PR 1 branch off `main` — upstreamable Trimui 16:9/720p, OpenH264, build/launcher, and TLS fixes. |
 | `feat/allwinner-cedarc` | PR 2 branch (M3) — Allwinner CedarX (`libcedarc` / `libvdecoder`) hardware decoder backend. |
+| `feat/drm-direct-scanout` | PR 5 branch (Tier 3) — landscape NV12 KMS overlay direct scanout + skip redundant GLES redraws. |
 | `backport/opennow-*` | Dedicated branch(es) off `main` for selective path-mapped backports (`native/opennow-*` → `opennow-*`) from `opennow/main`. |
 | `dev` | Daily working & integration branch combining feature/backport branches with local-only docs and tools (`AGENTS.md`, `plan.md`, `pr-plan.md`, `docs/device-tg5050.md`, `scripts/deploy.sh`, `scripts/probe-tg5050.sh`, `tools/cedar-probe/`). |
 
