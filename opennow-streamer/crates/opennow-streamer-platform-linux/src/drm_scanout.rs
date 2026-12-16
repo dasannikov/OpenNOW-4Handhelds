@@ -639,18 +639,51 @@ fn overlay_plane(drm: &Drm, fd: c_int, crtc_index: usize) -> Option<u32> {
     overlay
 }
 
-fn parse_scanout_env(value: Option<&str>) -> bool {
-    let Some(raw) = value else {
-        return true;
-    };
-    !matches!(
-        raw.trim().to_ascii_lowercase().as_str(),
-        "0" | "false" | "off" | "no"
-    )
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScanoutEnv {
+    Auto,
+    ForceOn,
+    ForceOff,
 }
 
-fn scanout_enabled_by_env() -> bool {
+fn parse_scanout_env(value: Option<&str>) -> ScanoutEnv {
+    let Some(raw) = value else {
+        return ScanoutEnv::Auto;
+    };
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" => ScanoutEnv::Auto,
+        "0" | "false" | "off" | "no" => ScanoutEnv::ForceOff,
+        "1" | "true" | "on" | "yes" => ScanoutEnv::ForceOn,
+        _ => ScanoutEnv::Auto,
+    }
+}
+
+fn scanout_env() -> ScanoutEnv {
     parse_scanout_env(std::env::var("OPENNOW_DRM_SCANOUT").ok().as_deref())
+}
+
+fn parse_kernel_rotate_value(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    !trimmed.is_empty() && trimmed != "0"
+}
+
+fn connected_kernel_rotation_in(drm_sysfs_dir: &std::path::Path) -> Option<(String, String)> {
+    let entries = std::fs::read_dir(drm_sysfs_dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let status = std::fs::read_to_string(path.join("status")).ok();
+        if status.as_deref().map(str::trim) != Some("connected") {
+            continue;
+        }
+        let Some(rotate) = std::fs::read_to_string(path.join("rotate")).ok() else {
+            continue;
+        };
+        if parse_kernel_rotate_value(&rotate) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            return Some((name, rotate.trim().to_owned()));
+        }
+    }
+    None
 }
 
 fn can_use_direct_scanout(
@@ -666,16 +699,28 @@ fn can_use_direct_scanout(
 }
 
 /// Arms an NV12 KMS overlay plane when the active CRTC matches the SDL window
-/// orientation and size (e.g. native landscape panels).
+/// orientation and size (e.g. native landscape panels without kernel rotation).
 ///
-/// Portrait panels (e.g. 480x640 CRTC behind a 640x480 window) stay on the GPU
-/// GLES path so non-Rockchip devices never attempt Rockchip RGA rotation.
+/// Portrait panels (e.g. 480x640 CRTC behind a 640x480 window) and connectors
+/// using kernel-side display rotation (`rotate != 0`, e.g. `sunxi-drm` DSI)
+/// stay on the GPU GLES path.
 pub fn arm_display_scanout(drm_fd: c_int, width: u32, height: u32) -> bool {
     *SCANOUT.lock().unwrap_or_else(|error| error.into_inner()) = None;
     SUSPENDED.store(false, Ordering::Release);
-    if !scanout_enabled_by_env() {
+    let env = scanout_env();
+    if env == ScanoutEnv::ForceOff {
         eprintln!("stream: display plane disabled by OPENNOW_DRM_SCANOUT; picture stays on the GPU");
         return false;
+    }
+    if env == ScanoutEnv::Auto {
+        if let Some((connector, rotate)) =
+            connected_kernel_rotation_in(std::path::Path::new("/sys/class/drm"))
+        {
+            eprintln!(
+                "stream: display connector {connector} uses kernel rotation (rotate={rotate}); picture stays on the GPU"
+            );
+            return false;
+        }
     }
     let Some(drm) = drm() else {
         eprintln!("stream: display plane unavailable, libdrm did not load");
@@ -1185,20 +1230,61 @@ impl Drop for Scanout {
 
 #[cfg(test)]
 mod tests {
-    use super::{can_use_direct_scanout, letterbox, parse_scanout_env};
+    use super::{
+        ScanoutEnv, can_use_direct_scanout, connected_kernel_rotation_in, letterbox,
+        parse_kernel_rotate_value, parse_scanout_env,
+    };
 
     #[test]
-    fn parse_scanout_env_handles_defaults_and_opt_out() {
-        assert!(parse_scanout_env(None));
-        assert!(parse_scanout_env(Some("")));
-        assert!(parse_scanout_env(Some("1")));
-        assert!(parse_scanout_env(Some("true")));
-        assert!(parse_scanout_env(Some("on")));
-        assert!(parse_scanout_env(Some("yes")));
-        assert!(!parse_scanout_env(Some("0")));
-        assert!(!parse_scanout_env(Some("false")));
-        assert!(!parse_scanout_env(Some("OFF")));
-        assert!(!parse_scanout_env(Some(" no ")));
+    fn parse_scanout_env_handles_auto_force_on_and_force_off() {
+        assert_eq!(parse_scanout_env(None), ScanoutEnv::Auto);
+        assert_eq!(parse_scanout_env(Some("")), ScanoutEnv::Auto);
+        assert_eq!(parse_scanout_env(Some("invalid")), ScanoutEnv::Auto);
+        assert_eq!(parse_scanout_env(Some("1")), ScanoutEnv::ForceOn);
+        assert_eq!(parse_scanout_env(Some("true")), ScanoutEnv::ForceOn);
+        assert_eq!(parse_scanout_env(Some("on")), ScanoutEnv::ForceOn);
+        assert_eq!(parse_scanout_env(Some("yes")), ScanoutEnv::ForceOn);
+        assert_eq!(parse_scanout_env(Some("0")), ScanoutEnv::ForceOff);
+        assert_eq!(parse_scanout_env(Some("false")), ScanoutEnv::ForceOff);
+        assert_eq!(parse_scanout_env(Some("OFF")), ScanoutEnv::ForceOff);
+        assert_eq!(parse_scanout_env(Some(" no ")), ScanoutEnv::ForceOff);
+    }
+
+    #[test]
+    fn kernel_rotation_detection_checks_connected_connectors() {
+        assert!(!parse_kernel_rotate_value(""));
+        assert!(!parse_kernel_rotate_value("0\n"));
+        assert!(parse_kernel_rotate_value("1\n"));
+        assert!(parse_kernel_rotate_value("3"));
+
+        let base = std::env::temp_dir().join(format!(
+            "opennow_drm_rot_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let dp = base.join("card0-DP-1");
+        let dsi = base.join("card0-DSI-1");
+        std::fs::create_dir_all(&dp).unwrap();
+        std::fs::create_dir_all(&dsi).unwrap();
+
+        // Disconnected connector with rotate=1 does not trigger guard; connected rotate=0 does not.
+        std::fs::write(dp.join("status"), "disconnected\n").unwrap();
+        std::fs::write(dp.join("rotate"), "1\n").unwrap();
+        std::fs::write(dsi.join("status"), "connected\n").unwrap();
+        std::fs::write(dsi.join("rotate"), "0\n").unwrap();
+        assert_eq!(connected_kernel_rotation_in(&base), None);
+
+        // Connected connector with rotate=1 triggers guard.
+        std::fs::write(dsi.join("rotate"), "1\n").unwrap();
+        assert_eq!(
+            connected_kernel_rotation_in(&base),
+            Some(("card0-DSI-1".to_owned(), "1".to_owned()))
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
