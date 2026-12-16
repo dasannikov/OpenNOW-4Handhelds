@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use libloading::Library;
 
-use crate::format::{DecodedVideoFrame, DmaBufFrame};
+use crate::format::{ColorMatrix, ColorRange, DecodedVideoFrame, DmaBufFrame};
 
 const DRM_FORMAT_NV12: u32 = u32::from_le_bytes(*b"NV12");
 const DRM_MODE_CONNECTED: u32 = 1;
@@ -22,14 +22,21 @@ const DRM_MODE_PROP_RANGE: u32 = 1 << 1;
 const DRM_MODE_PROP_IMMUTABLE: u32 = 1 << 2;
 const DRM_MODE_PROP_ENUM: u32 = 1 << 3;
 const DRM_IOCTL_GEM_CLOSE: c_ulong = (1 << 30) | ((b'd' as c_ulong) << 8) | 0x09 | (8 << 16);
+#[allow(dead_code)]
 const DRM_IOCTL_MODE_CREATE_DUMB: c_ulong =
     (3 << 30) | ((b'd' as c_ulong) << 8) | 0xB2 | (32 << 16);
 const DRM_IOCTL_MODE_DESTROY_DUMB: c_ulong = (1 << 30) | ((b'd' as c_ulong) << 8) | 0xB4 | (4 << 16);
+#[allow(dead_code)]
 const DRM_PRIME_RDWR_CLOEXEC: u32 = 0x80002;
+#[allow(dead_code)]
 const RGA_FORMAT_NV12: i32 = 0xa;
+#[allow(dead_code)]
 const RGA_ROTATE_90: i32 = 0x4;
+#[allow(dead_code)]
 const RGA_ROTATE_270: i32 = 0x7;
+#[allow(dead_code)]
 const MAX_HELD_FRAMES: usize = 3;
+const DIRECT_HELD_FRAMES: usize = 2;
 
 static SUSPENDED: AtomicBool = AtomicBool::new(false);
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -139,6 +146,7 @@ struct DrmGemClose {
     pad: u32,
 }
 
+#[allow(dead_code)]
 #[repr(C)]
 struct DrmCreateDumb {
     height: u32,
@@ -155,6 +163,7 @@ struct DrmDestroyDumb {
     handle: u32,
 }
 
+#[allow(dead_code)]
 #[repr(C)]
 struct RgaRect {
     xoffset: i32,
@@ -169,6 +178,7 @@ struct RgaRect {
 
 /// Prefix shared by the old and current librga `rga_info_t`. The call itself
 /// passes a larger zeroed buffer so a newer library does not read off the end.
+#[allow(dead_code)]
 #[repr(C)]
 struct RgaInfoPrefix {
     fd: i32,
@@ -206,6 +216,7 @@ struct Drm {
     free_property: unsafe extern "C" fn(*mut DrmModeProperty),
     set_property: unsafe extern "C" fn(c_int, u32, u32, u32, u64) -> c_int,
     prime_fd_to_handle: unsafe extern "C" fn(c_int, c_int, *mut u32) -> c_int,
+    #[allow(dead_code)]
     prime_handle_to_fd: unsafe extern "C" fn(c_int, u32, u32, *mut c_int) -> c_int,
     add_fb2: unsafe extern "C" fn(
         c_int,
@@ -242,6 +253,7 @@ struct Held {
     _frame: std::sync::Arc<DmaBufFrame>,
 }
 
+#[allow(dead_code)]
 struct TurnedBuffer {
     handle: u32,
     fb: u32,
@@ -268,6 +280,7 @@ struct Scanout {
     failed: bool,
     window: Instant,
     window_frames: u64,
+    last_color: Option<(ColorMatrix, ColorRange)>,
 }
 
 fn load_symbol<T: Copy>(library: &Library, name: &[u8]) -> Option<T> {
@@ -308,6 +321,7 @@ fn drm() -> Option<&'static Drm> {
     DRM.get_or_init(load_drm).as_ref()
 }
 
+#[allow(dead_code)]
 struct Rga {
     _library: Library,
     blit: unsafe extern "C" fn(
@@ -317,6 +331,7 @@ struct Rga {
     ) -> c_int,
 }
 
+#[allow(dead_code)]
 fn load_rga() -> Option<Rga> {
     let library = unsafe { Library::new("librga.so.2") }
         .or_else(|_| unsafe { Library::new("librga.so") })
@@ -332,11 +347,13 @@ fn load_rga() -> Option<Rga> {
     })
 }
 
+#[allow(dead_code)]
 fn rga() -> Option<&'static Rga> {
     static RGA: OnceLock<Option<Rga>> = OnceLock::new();
     RGA.get_or_init(load_rga).as_ref()
 }
 
+#[allow(dead_code)]
 fn rga_turn(
     rga: &Rga,
     src_fd: c_int,
@@ -483,6 +500,48 @@ impl Drm {
         }
         unsafe { (self.free_properties)(properties) };
     }
+
+    fn set_enum_property(&self, fd: c_int, plane_id: u32, prop_name: &str, enum_name: &str) {
+        let properties = unsafe { (self.get_properties)(fd, plane_id, DRM_MODE_OBJECT_PLANE) };
+        if properties.is_null() {
+            return;
+        }
+        let count = unsafe { (*properties).count_props as isize };
+        let ids = unsafe { (*properties).props };
+        for index in 0..count {
+            let prop_id = unsafe { *ids.offset(index) };
+            let property = unsafe { (self.get_property)(fd, prop_id) };
+            if property.is_null() {
+                continue;
+            }
+            let flags = unsafe { (*property).flags };
+            let is_mutable_enum = c_name(unsafe { &(*property).name }) == prop_name
+                && flags & DRM_MODE_PROP_IMMUTABLE == 0
+                && flags & DRM_MODE_PROP_ENUM != 0;
+            let mut matched = None;
+            if is_mutable_enum {
+                let enums = unsafe { (*property).count_enums as isize };
+                let table = unsafe { (*property).enums };
+                if !table.is_null() {
+                    for enum_index in 0..enums {
+                        let entry = unsafe { &*table.offset(enum_index) };
+                        if c_name(&entry.name) == enum_name {
+                            matched = Some(entry.value);
+                            break;
+                        }
+                    }
+                }
+            }
+            unsafe { (self.free_property)(property) };
+            if let Some(value) = matched {
+                unsafe {
+                    (self.set_property)(fd, plane_id, DRM_MODE_OBJECT_PLANE, prop_id, value);
+                }
+                break;
+            }
+        }
+        unsafe { (self.free_properties)(properties) };
+    }
 }
 
 fn active_crtc(drm: &Drm, fd: c_int) -> Option<(u32, usize, u32, u32)> {
@@ -548,7 +607,6 @@ fn overlay_plane(drm: &Drm, fd: c_int, crtc_index: usize) -> Option<u32> {
     let count = unsafe { (*resources).count_planes };
     let ids = unsafe { (*resources).planes };
     let mask = 1u32 << crtc_index;
-    let mut fallback = None;
     let mut overlay = None;
     for index in 0..count {
         let plane_id = unsafe { *ids.offset(index as isize) };
@@ -576,17 +634,49 @@ fn overlay_plane(drm: &Drm, fd: c_int, crtc_index: usize) -> Option<u32> {
             overlay = Some(plane_id);
             break;
         }
-        fallback.get_or_insert(plane_id);
     }
     unsafe { (drm.free_plane_resources)(resources) };
-    overlay.or(fallback)
+    overlay
 }
 
-/// Reads the panel size and leaves the picture on the GPU.
+fn parse_scanout_env(value: Option<&str>) -> bool {
+    let Some(raw) = value else {
+        return true;
+    };
+    !matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "0" | "false" | "off" | "no"
+    )
+}
+
+fn scanout_enabled_by_env() -> bool {
+    parse_scanout_env(std::env::var("OPENNOW_DRM_SCANOUT").ok().as_deref())
+}
+
+fn can_use_direct_scanout(
+    crtc_width: u32,
+    crtc_height: u32,
+    window_width: u32,
+    window_height: u32,
+) -> bool {
+    crtc_width >= 2
+        && crtc_height >= 2
+        && crtc_width == window_width
+        && crtc_height == window_height
+}
+
+/// Arms an NV12 KMS overlay plane when the active CRTC matches the SDL window
+/// orientation and size (e.g. native landscape panels).
 ///
-/// The stream is letterboxed into the SDL window, which is already oriented
-/// for the user. An NV12 plane in panel space covers the menu.
+/// Portrait panels (e.g. 480x640 CRTC behind a 640x480 window) stay on the GPU
+/// GLES path so non-Rockchip devices never attempt Rockchip RGA rotation.
 pub fn arm_display_scanout(drm_fd: c_int, width: u32, height: u32) -> bool {
+    *SCANOUT.lock().unwrap_or_else(|error| error.into_inner()) = None;
+    SUSPENDED.store(false, Ordering::Release);
+    if !scanout_enabled_by_env() {
+        eprintln!("stream: display plane disabled by OPENNOW_DRM_SCANOUT; picture stays on the GPU");
+        return false;
+    }
     let Some(drm) = drm() else {
         eprintln!("stream: display plane unavailable, libdrm did not load");
         return false;
@@ -596,26 +686,58 @@ pub fn arm_display_scanout(drm_fd: c_int, width: u32, height: u32) -> bool {
         eprintln!("stream: display plane could not use the SDL DRM device");
         return false;
     }
-    let Some((_crtc_id, _crtc_index, crtc_width, crtc_height)) = active_crtc(drm, fd) else {
+    let Some((crtc_id, crtc_index, crtc_width, crtc_height)) = active_crtc(drm, fd) else {
         eprintln!("stream: display plane found no active screen");
         unsafe { libc::close(fd) };
         return false;
     };
-    let crtc_width = if crtc_width >= 2 { crtc_width } else { width.max(2) };
-    let crtc_height = if crtc_height >= 2 { crtc_height } else { height.max(2) };
+    if !can_use_direct_scanout(crtc_width, crtc_height, width, height) {
+        eprintln!(
+            "stream: display {crtc_width}x{crtc_height}, window {width}x{height}, picture stays on the GPU"
+        );
+        unsafe { libc::close(fd) };
+        return false;
+    }
+    let Some(plane_id) = overlay_plane(drm, fd, crtc_index) else {
+        eprintln!(
+            "stream: no NV12 overlay plane on display {crtc_width}x{crtc_height}, picture stays on the GPU"
+        );
+        unsafe { libc::close(fd) };
+        return false;
+    };
+    drm.raise_plane(fd, plane_id);
+    *SCANOUT.lock().unwrap_or_else(|error| error.into_inner()) = Some(Scanout {
+        drm,
+        fd,
+        crtc_id,
+        plane_id,
+        crtc_width,
+        crtc_height,
+        turn: 0,
+        turned: Vec::new(),
+        turned_cursor: 0,
+        held: VecDeque::new(),
+        failed: false,
+        window: Instant::now(),
+        window_frames: 0,
+        last_color: None,
+    });
     eprintln!(
-        "stream: display {crtc_width}x{crtc_height}, window {width}x{height}, picture stays on the GPU"
+        "stream: armed NV12 display plane {plane_id} on crtc {crtc_id} ({crtc_width}x{crtc_height})"
     );
-    unsafe { libc::close(fd) };
-    false
+    true
 }
 
 pub fn set_display_scanout_suspended(suspended: bool) {
     let was = SUSPENDED.swap(suspended, Ordering::AcqRel);
-    if suspended && !was {
+    if suspended {
         if let Some(scanout) = SCANOUT.lock().unwrap_or_else(|error| error.into_inner()).as_mut() {
-            scanout.hide();
-            eprintln!("stream: display plane paused");
+            if !was || !scanout.held.is_empty() {
+                scanout.hide();
+                if !was {
+                    eprintln!("stream: display plane paused");
+                }
+            }
         }
     }
 }
@@ -638,6 +760,9 @@ pub fn present_display_plane(frame: &DecodedVideoFrame) -> bool {
         return false;
     }
     let mut guard = SCANOUT.lock().unwrap_or_else(|error| error.into_inner());
+    if SUSPENDED.load(Ordering::Acquire) {
+        return false;
+    }
     let Some(scanout) = guard.as_mut() else {
         return false;
     };
@@ -712,6 +837,26 @@ impl Scanout {
             .objects
             .get(luma.object_index)
             .ok_or_else(|| "NV12 buffer is missing".to_owned())?;
+        if object.format_modifier != 0 {
+            return Err("decoded frame uses a non-linear DMA-BUF modifier".to_owned());
+        }
+        let color = (frame.format.color_matrix, frame.format.color_range);
+        if self.last_color != Some(color) {
+            let encoding = match color.0 {
+                ColorMatrix::Bt601 => "ITU-R BT.601 YCbCr",
+                ColorMatrix::Bt709 => "ITU-R BT.709 YCbCr",
+                ColorMatrix::Bt2020 => "ITU-R BT.2020 non-constant luminance YCbCr",
+            };
+            let range = match color.1 {
+                ColorRange::Limited => "YCbCr limited range",
+                ColorRange::Full => "YCbCr full range",
+            };
+            self.drm
+                .set_enum_property(self.fd, self.plane_id, "COLOR_ENCODING", encoding);
+            self.drm
+                .set_enum_property(self.fd, self.plane_id, "COLOR_RANGE", range);
+            self.last_color = Some(color);
+        }
         let mut handle = 0u32;
         let imported = unsafe { (self.drm.prime_fd_to_handle)(self.fd, object.fd, &mut handle) };
         if imported != 0 || handle == 0 {
@@ -777,7 +922,7 @@ impl Scanout {
             handle,
             _frame: std::sync::Arc::clone(dmabuf),
         });
-        while self.held.len() > MAX_HELD_FRAMES {
+        while self.held.len() > DIRECT_HELD_FRAMES {
             if let Some(old) = self.held.pop_front() {
                 self.release_held(old);
             }
@@ -794,6 +939,7 @@ impl Scanout {
         Ok(())
     }
 
+    #[allow(dead_code)]
     fn present_turned(&mut self, frame: &DecodedVideoFrame) -> Result<(), String> {
         let src_w = frame.format.width;
         let src_h = frame.format.height;
@@ -841,6 +987,7 @@ impl Scanout {
         Ok(())
     }
 
+    #[allow(dead_code)]
     fn ensure_turned(&mut self, width: u32, height: u32) -> Result<(), String> {
         if self
             .turned
@@ -862,6 +1009,7 @@ impl Scanout {
         Ok(())
     }
 
+    #[allow(dead_code)]
     fn create_turned(&self, width: u32, height: u32) -> Result<TurnedBuffer, String> {
         let stride = (width + 15) & !15;
         let mut create = DrmCreateDumb {
@@ -928,6 +1076,7 @@ impl Scanout {
         })
     }
 
+    #[allow(dead_code)]
     fn destroy_dumb(&self, handle: u32) {
         let mut destroy = DrmDestroyDumb { handle };
         unsafe {
@@ -955,6 +1104,7 @@ impl Scanout {
         self.turned_cursor = 0;
     }
 
+    #[allow(dead_code)]
     fn fill_turned(&mut self, index: usize, frame: &DecodedVideoFrame) -> Result<(), String> {
         let Some(rga) = rga() else {
             return Err("the 2D unit is not available".to_owned());
@@ -1030,6 +1180,43 @@ impl Drop for Scanout {
         self.hide();
         self.destroy_turned();
         unsafe { libc::close(self.fd) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{can_use_direct_scanout, letterbox, parse_scanout_env};
+
+    #[test]
+    fn parse_scanout_env_handles_defaults_and_opt_out() {
+        assert!(parse_scanout_env(None));
+        assert!(parse_scanout_env(Some("")));
+        assert!(parse_scanout_env(Some("1")));
+        assert!(parse_scanout_env(Some("true")));
+        assert!(parse_scanout_env(Some("on")));
+        assert!(parse_scanout_env(Some("yes")));
+        assert!(!parse_scanout_env(Some("0")));
+        assert!(!parse_scanout_env(Some("false")));
+        assert!(!parse_scanout_env(Some("OFF")));
+        assert!(!parse_scanout_env(Some(" no ")));
+    }
+
+    #[test]
+    fn direct_scanout_requires_matching_landscape_or_native_dimensions() {
+        assert!(can_use_direct_scanout(1280, 720, 1280, 720));
+        assert!(can_use_direct_scanout(640, 480, 640, 480));
+        // R36S portrait CRTC behind a landscape SDL window must stay on GLES.
+        assert!(!can_use_direct_scanout(480, 640, 640, 480));
+        assert!(!can_use_direct_scanout(720, 1280, 1280, 720));
+        assert!(!can_use_direct_scanout(0, 720, 1280, 720));
+        assert!(!can_use_direct_scanout(1, 720, 1, 720));
+    }
+
+    #[test]
+    fn letterbox_fits_preserving_aspect_and_even_bounds() {
+        assert_eq!(letterbox(1280, 720, 1280, 720), (0, 0, 1280, 720));
+        assert_eq!(letterbox(1024, 768, 1280, 720), (160, 0, 960, 720));
+        assert_eq!(letterbox(1280, 720, 640, 480), (0, 60, 640, 360));
     }
 }
 
