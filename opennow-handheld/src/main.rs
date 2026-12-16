@@ -468,16 +468,19 @@ fn run() -> Result<(), String> {
             eprintln!("vsync: {}", if enabled { "on" } else { "off" });
         }
         last_frame = now;
-        painter.begin(
-            (window.width, window.height),
-            theme::canvas(),
-            theme::BACKGROUND,
-        );
-        app.draw(&mut painter, &status);
-        painter.end();
-        app.release_picture();
-        sdl.swap(&window);
-        if !vsync {
+        if !app.skips_gpu_present() {
+            painter.begin(
+                (window.width, window.height),
+                theme::canvas(),
+                theme::BACKGROUND,
+            );
+            app.draw(&mut painter, &status);
+            painter.end();
+            app.release_picture();
+            sdl.swap(&window);
+            app.note_primary_presented();
+        }
+        if !vsync || app.skips_gpu_present() {
             next_frame_deadline += frame_interval;
             let pacing_now = Instant::now();
             if next_frame_deadline <= pacing_now {

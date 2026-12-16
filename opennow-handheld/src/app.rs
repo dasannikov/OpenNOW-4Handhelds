@@ -217,6 +217,7 @@ pub struct App {
     scanout_tried: bool,
     scanout_suspended: bool,
     scanout_sequence: u64,
+    scanout_primary: ScanoutPrimaryState,
     /// Last presented frame. The streamer only hands over a picture when a new
     /// one is decoded, and the shell must not paint its loading chrome in the gaps.
     stream_frame: Option<(u32, u32, u32)>,
@@ -366,6 +367,7 @@ impl App {
             scanout_tried: false,
             scanout_suspended: true,
             scanout_sequence: 0,
+            scanout_primary: ScanoutPrimaryState::default(),
             stream_frame: None,
             stream_capabilities: None,
             cloud_session: None,
@@ -673,10 +675,12 @@ impl App {
             .is_some_and(|stream| stream.scanout_failed())
         {
             self.scanout_on = false;
+            self.scanout_primary.reset(self.scanout_sequence);
         }
         if !playing {
             self.scanout_tried = false;
             self.scanout_on = false;
+            self.scanout_primary.reset(self.scanout_sequence);
         } else if !self.scanout_tried {
             self.scanout_tried = true;
             if let Some(fd) = drm_fd
@@ -685,7 +689,13 @@ impl App {
                     .as_ref()
                     .is_some_and(|stream| stream.enable_scanout(fd, width, height))
             {
+                let sequence = self
+                    .stream
+                    .as_ref()
+                    .map_or(self.scanout_sequence, NativeStream::scanout_sequence);
                 self.scanout_on = true;
+                self.scanout_sequence = sequence;
+                self.scanout_primary.on_armed(sequence, (width, height));
             }
         }
         let suspend = !self.scanout_on
@@ -693,15 +703,48 @@ impl App {
             || self.session_menu
             || self.dialog.is_some()
             || self.show_stats
-            || self.notice.is_some();
+            || self.notice.is_some()
+            || self.toast.is_some();
+        if suspend {
+            if !self.scanout_suspended {
+                let sequence = self
+                    .stream
+                    .as_ref()
+                    .map_or(self.scanout_sequence, NativeStream::scanout_sequence);
+                self.scanout_sequence = sequence;
+                self.scanout_primary.on_suspend(sequence);
+            } else {
+                self.scanout_primary.primary_cleared = false;
+            }
+        } else {
+            self.scanout_primary.on_resize((width, height));
+        }
         if let Some(stream) = self.stream.as_ref() {
             stream.set_scanout_suspended(suspend);
         }
         self.scanout_suspended = suspend;
+        if self.plane_is_showing() {
+            self.note_plane_frame();
+        }
     }
 
     fn plane_is_showing(&self) -> bool {
         self.scanout_on && !self.scanout_suspended
+    }
+
+    fn plane_has_live_frame(&self) -> bool {
+        self.scanout_primary
+            .has_live_frame(self.plane_is_showing(), self.scanout_sequence)
+    }
+
+    pub fn skips_gpu_present(&self) -> bool {
+        self.scanout_primary
+            .skips_gpu_present(self.plane_is_showing(), self.scanout_sequence)
+    }
+
+    pub fn note_primary_presented(&mut self) {
+        self.scanout_primary
+            .note_primary_presented(self.plane_is_showing(), self.scanout_sequence);
     }
 
     fn note_plane_frame(&mut self) {
@@ -3128,7 +3171,7 @@ impl App {
                         self.stream_display_window = Instant::now();
                     }
                 }
-                if self.plane_is_showing() {
+                if self.plane_has_live_frame() {
                 } else if let Some((texture, width, height)) = self.stream_frame {
                     let (x, y, fitted_width, fitted_height) =
                         stream::fitted_rect(width, height, canvas());
@@ -3447,4 +3490,93 @@ fn draw_notice(painter: &mut Painter, message: &str) {
         label,
         BACKGROUND,
     );
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ScanoutPrimaryState {
+    resume_sequence: u64,
+    primary_cleared: bool,
+    size: (u32, u32),
+}
+
+impl ScanoutPrimaryState {
+    fn reset(&mut self, current_sequence: u64) {
+        self.resume_sequence = current_sequence;
+        self.primary_cleared = false;
+    }
+
+    fn on_armed(&mut self, current_sequence: u64, size: (u32, u32)) {
+        self.resume_sequence = current_sequence;
+        self.primary_cleared = false;
+        self.size = size;
+    }
+
+    fn on_suspend(&mut self, current_sequence: u64) {
+        self.resume_sequence = current_sequence;
+        self.primary_cleared = false;
+    }
+
+    fn on_resize(&mut self, size: (u32, u32)) {
+        if self.size != size {
+            self.size = size;
+            self.primary_cleared = false;
+        }
+    }
+
+    fn has_live_frame(self, plane_showing: bool, current_sequence: u64) -> bool {
+        plane_showing && current_sequence > self.resume_sequence
+    }
+
+    fn skips_gpu_present(self, plane_showing: bool, current_sequence: u64) -> bool {
+        self.has_live_frame(plane_showing, current_sequence) && self.primary_cleared
+    }
+
+    fn note_primary_presented(&mut self, plane_showing: bool, current_sequence: u64) {
+        if self.has_live_frame(plane_showing, current_sequence) {
+            self.primary_cleared = true;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ScanoutPrimaryState;
+
+    #[test]
+    fn scanout_primary_state_waits_for_live_frame_clears_once_and_resets_on_suspend_or_resize() {
+        let mut state = ScanoutPrimaryState::default();
+        state.on_armed(0, (1280, 720));
+
+        // Before the first overlay frame arrives, keep drawing the spinner on GLES.
+        assert!(!state.has_live_frame(true, 0));
+        assert!(!state.skips_gpu_present(true, 0));
+        state.note_primary_presented(true, 0);
+        assert!(!state.skips_gpu_present(true, 0));
+
+        // First overlay frame lands: draw one clean primary frame, then skip subsequent GLES draws.
+        assert!(state.has_live_frame(true, 1));
+        assert!(!state.skips_gpu_present(true, 1));
+        state.note_primary_presented(true, 1);
+        assert!(state.skips_gpu_present(true, 1));
+        assert!(state.skips_gpu_present(true, 2));
+
+        // Opening the menu/stats/toast suspends the overlay and requires GLES again.
+        state.on_suspend(2);
+        assert!(!state.has_live_frame(false, 2));
+        assert!(!state.skips_gpu_present(false, 2));
+
+        // Closing the menu waits for sequence > 2 before hiding the last GLES frame or skipping GPU.
+        assert!(!state.has_live_frame(true, 2));
+        assert!(!state.skips_gpu_present(true, 2));
+        assert!(state.has_live_frame(true, 3));
+        assert!(!state.skips_gpu_present(true, 3));
+        state.note_primary_presented(true, 3);
+        assert!(state.skips_gpu_present(true, 3));
+
+        // Window size change triggers one primary clear at the new size.
+        state.on_resize((1920, 1080));
+        assert!(!state.skips_gpu_present(true, 3));
+        state.note_primary_presented(true, 3);
+        assert!(state.skips_gpu_present(true, 3));
+    }
 }
