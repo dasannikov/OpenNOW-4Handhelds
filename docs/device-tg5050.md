@@ -784,3 +784,9 @@ MISSING: /roms/ports/PortMaster
 * **Wi-Fi (`aic8800_fdrv`) & Stock CPU Topology:**
   * `/sys/module/aic8800_fdrv/parameters/`: `ps_on = Y`, `ap_uapsd_on = Y`, `dpsm = N`, `listen_itv = 0`.
   * `/usr/trimui/bin/premainui.sh`: writes `rotate=1` / `force_rotate=0`, sets `ondemand` (`408–1200 MHz`), and keeps `cpu0`, `cpu1`, `cpu4` online (`cpu2`, `cpu3`, `cpu5`–`cpu7` offline).
+* **A523 OPP Voltage Knees (`vf0400` bin) & Live 720p60 Telemetry:**
+  * **DDR (`3120000.dmcfreq`):** available frequencies `150 / 480 / 800 / 1200 MHz` (`sunxi_actmon`, `userspace`, `performance`, `simple_ondemand`); under uncapped `sunxi_actmon`, DDR stayed at `1200 MHz` ~99% of the time (`trans_stat`: `849.8 s` at `1200 MHz` vs `4.9 s` at `800 MHz`).
+  * **Cluster 0 (`policy0` / `cluster0-opp-table`, `vf0400`):** `408–936 MHz` at **`900 mV`**, `1032 MHz` at `920 mV`, `1128 MHz` at `960 mV`, `1224 MHz` at `1000 mV`, `1320 MHz` at `1050 mV`, `1416 MHz` at `1100 mV`.
+  * **Cluster 1 (`policy4` / `cluster1-opp-table`, `vf0400`):** `408–1008 MHz` at **`900 mV`**, `1200 MHz` at `920 mV`, `1344 MHz` at `960 mV`, `1488 MHz` at `1000 mV`, `1584 MHz` at `1050 mV`, `1680 MHz` at `1100 mV`, `1800 MHz` at `1150 mV`, `2160 MHz` at `1280 mV`.
+  * **GPU (`1800000.gpu` / `gpu-opp-table`):** `150–648 MHz` all at **`900 mV`**, `696 MHz` at `920 mV`, `744–840 MHz` at `1000 mV`, `888 MHz` at `1050 mV`.
+  * **Live 720p60 CedarX + zero-copy Mali-G57 GLES baseline (prior to `800/936/1008 MHz` caps):** `41.8%` of 3 online cores, Mali-G57 idling at `150 MHz`, `opennow-handheld` `76 MB` RSS + `opennow-core` `11 MB` RSS (`664.6 MB` available), SoC thermals `51.7–52.9 °C` at `94/255` backlight.
