@@ -484,6 +484,7 @@ impl NativeStream {
 
 impl Drop for NativeStream {
     fn drop(&mut self) {
+        self.set_scanout_suspended(true);
         self.release_held();
         if self.handle.is_null() {
             return;
