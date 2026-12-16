@@ -705,6 +705,9 @@ impl App {
             || self.show_stats
             || self.notice.is_some()
             || self.toast.is_some();
+        if let Some(stream) = self.stream.as_ref() {
+            stream.set_scanout_suspended(suspend);
+        }
         if suspend {
             if !self.scanout_suspended {
                 let sequence = self
@@ -718,9 +721,6 @@ impl App {
             }
         } else {
             self.scanout_primary.on_resize((width, height));
-        }
-        if let Some(stream) = self.stream.as_ref() {
-            stream.set_scanout_suspended(suspend);
         }
         self.scanout_suspended = suspend;
         if self.plane_is_showing() {
