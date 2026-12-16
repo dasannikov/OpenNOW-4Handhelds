@@ -123,7 +123,7 @@ LED_SCALE="/sys/class/led_anim/max_scale"
 
 orig_p0_gov=""; orig_p0_min=""; orig_p0_max=""
 orig_p4_gov=""; orig_p4_min=""; orig_p4_max=""
-orig_dmc_min=""; orig_dmc_gov=""
+orig_dmc_min=""; orig_dmc_max=""; orig_dmc_gov=""
 orig_gpu_max=""
 orig_led_scale=""
 
@@ -151,8 +151,9 @@ restore_power() {
 
   [ -n "$orig_led_scale" ] && apply_val "$LED_SCALE" "$orig_led_scale"
   [ -n "$orig_gpu_max" ] && apply_val "$GPU/max_freq" "$orig_gpu_max"
-  [ -n "$orig_dmc_gov" ] && apply_val "$DMC/governor" "$orig_dmc_gov"
+  [ -n "$orig_dmc_max" ] && apply_val "$DMC/max_freq" "$orig_dmc_max"
   [ -n "$orig_dmc_min" ] && apply_val "$DMC/min_freq" "$orig_dmc_min"
+  [ -n "$orig_dmc_gov" ] && apply_val "$DMC/governor" "$orig_dmc_gov"
   [ -n "$orig_p4_max" ] && apply_val "$P4/scaling_max_freq" "$orig_p4_max"
   [ -n "$orig_p4_min" ] && apply_val "$P4/scaling_min_freq" "$orig_p4_min"
   [ -n "$orig_p4_gov" ] && apply_val "$P4/scaling_governor" "$orig_p4_gov"
@@ -180,7 +181,7 @@ apply_power_profile() {
     save_val orig_p0_max "$P0/scaling_max_freq"
     apply_val "$P0/scaling_governor" "schedutil"
     apply_val "$P0/scaling_min_freq" "408000"
-    apply_val "$P0/scaling_max_freq" "${OPENNOW_CPU0_MAX:-1224000}"
+    apply_val "$P0/scaling_max_freq" "${OPENNOW_CPU0_MAX:-936000}"
   fi
 
   if [ -d "$P4" ]; then
@@ -189,13 +190,15 @@ apply_power_profile() {
     save_val orig_p4_max "$P4/scaling_max_freq"
     apply_val "$P4/scaling_governor" "schedutil"
     apply_val "$P4/scaling_min_freq" "408000"
-    apply_val "$P4/scaling_max_freq" "${OPENNOW_CPU4_MAX:-1200000}"
+    apply_val "$P4/scaling_max_freq" "${OPENNOW_CPU4_MAX:-1008000}"
   fi
 
   if [ -d "$DMC" ]; then
     save_val orig_dmc_min "$DMC/min_freq"
+    save_val orig_dmc_max "$DMC/max_freq"
     save_val orig_dmc_gov "$DMC/governor"
     apply_val "$DMC/min_freq" "${OPENNOW_DMC_MIN:-480000000}"
+    apply_val "$DMC/max_freq" "${OPENNOW_DMC_MAX:-800000000}"
     apply_val "$DMC/governor" "${OPENNOW_DMC_GOV:-sunxi_actmon}"
   fi
 
