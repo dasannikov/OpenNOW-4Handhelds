@@ -778,8 +778,9 @@ MISSING: /roms/ports/PortMaster
   * Overlay plane `101` (`type: Overlay`, `possible_crtcs=0x1`, formats include `NV12`, `NV21`, `YU12`, `P010`, mutable `zpos` range `0..4`, `alpha`, `pixel blend mode`, signed-range `COLOR_SPACE`/`COLOR_RANGE`/`EOTF`).
   * Overlay planes `113` and `119` (`1280×720`, RGB/AR24 formats only).
   * Kernel `/proc/kallsyms` includes `drm_g2d_rot_blit_format_270` / `drm_g2d_rot_blit_270`; `sunxi-drm` handles `rotate=1` internally so overlay planes accept landscape `1280×720` coordinates directly.
-* **Live `dma_heap` → `sunxi-drm` NV12 Import Test:**
+* **Live `dma_heap` → `sunxi-drm` NV12 Import & Tier 3 Overlay Test:**
   * Allocated `1280×720` NV12 (`1,382,400` bytes) from `/dev/dma_heap/system` → `drmPrimeFDToHandle` (`rc=0`, `handle=1`) → `drmModeAddFB2(NV12 1280x720)` (`rc=0`, `fb_id=168`).
+  * Live 720p60 stream on Plane `101` (`FB_ID=169`) ran at `60 fps` and idled Mali-G57 at `150 MHz`, but `sunxi-drm`'s `card0-DSI-1/rotate=1` kernel G2D path does not rotate/stride-match `NV12` overlay buffers cleanly (rotated image + scanlines, clearing immediately when suspended back to Mali GLES on Plane `93`; Stock `/usr/trimui/apps/player/launch.sh` also notes `#sunxi cedrax support 720x1280 only.`). Consequently `drm_scanout.rs` automatically skips direct scanout when a connected DRM connector reports `rotate != 0` unless overridden via `OPENNOW_DRM_SCANOUT=1`.
 * **Wi-Fi (`aic8800_fdrv`) & Stock CPU Topology:**
   * `/sys/module/aic8800_fdrv/parameters/`: `ps_on = Y`, `ap_uapsd_on = Y`, `dpsm = N`, `listen_itv = 0`.
   * `/usr/trimui/bin/premainui.sh`: writes `rotate=1` / `force_rotate=0`, sets `ondemand` (`408–1200 MHz`), and keeps `cpu0`, `cpu1`, `cpu4` online (`cpu2`, `cpu3`, `cpu5`–`cpu7` offline).

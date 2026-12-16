@@ -181,17 +181,19 @@ Local-only follow-up on `dev`: `chore(deploy): install trimui launcher icon for 
 
 **PR title (draft):** `feat(linux): enable landscape NV12 KMS overlay scanout and skip redundant GLES redraws`
 
-> **Status:** Local branch off `main` (`4d313d2`), merged into `dev` (`d4914da5`, `f579863e`) and deployed to `10.0.0.29`. Not pushed; pending live on-device stream & thermal verification before opening PR.
+> **Status:** Local branch off `main` (`4d313d2`), merged into `dev` (`d4914da5`, `f579863e`, `9298f6b1`) and deployed to `10.0.0.29`. Live Trimui testing showed `sunxi-drm` `rotate=1` produces rotated/scanlined NV12 overlays on Plane `101`, so `44849727` auto-guards `rotate != 0` connectors back to Mali-G57 GLES while preserving Tier 3 for native non-rotated landscape KMSDRM devices.
 
 | Commit | Scope | Description |
 | --- | --- | --- |
-| `99679e18` | streamer | `feat(linux-video): enable landscape NV12 KMS overlay direct scanout` — `drm_scanout.rs`: `arm_display_scanout` enables NV12 `Overlay` planes when CRTC dimensions match the SDL window (`can_use_direct_scanout`), raises `zpos`, sets standard enum `COLOR_ENCODING`/`COLOR_RANGE` when present, caps held buffers at `DIRECT_HELD_FRAMES = 2`, guards non-linear modifiers, fixes suspend/present mutex race, adds `OPENNOW_DRM_SCANOUT=0` opt-out and 3 unit tests. |
+| `99679e18` | streamer | `feat(linux-video): enable landscape NV12 KMS overlay direct scanout` — `drm_scanout.rs`: `arm_display_scanout` enables NV12 `Overlay` planes when CRTC dimensions match the SDL window (`can_use_direct_scanout`), raises `zpos`, sets standard enum `COLOR_ENCODING`/`COLOR_RANGE` when present, caps held buffers at `DIRECT_HELD_FRAMES = 2`, guards non-linear modifiers, fixes suspend/present mutex race, adds `OPENNOW_DRM_SCANOUT` opt-out and 3 unit tests. |
 | `1b27c9e2` | handheld | `perf(handheld): skip GLES redraws while KMS overlay plane is active` — `opennow-handheld/src/{app,main,stream}.rs`: suspend scanout in `NativeStream::drop` and on toast overlays, track `ScanoutPrimaryState` (spinner/last frame until live overlay frame arrives, one primary clear on entry/resume/resize, then skip `painter` & `sdl.swap()` while pacing `frame_interval`), and add 1 unit test. |
 | `35bee081` | handheld | `fix(handheld): snapshot scanout sequence after suspending overlay` — `opennow-handheld/src/app.rs`: call `stream.set_scanout_suspended(suspend)` before snapshotting `NativeStream::scanout_sequence()` into `on_suspend` so an in-flight `present_display_plane()` cannot race the resume sequence. |
+| `44849727` | streamer | `fix(linux-video): keep kernel-rotated DRM connectors on the GPU GLES path` — `drm_scanout.rs`: detect connected `/sys/class/drm/*/rotate != 0` connectors (`connected_kernel_rotation_in`) and keep them on GLES in `Auto` mode (`OPENNOW_DRM_SCANOUT=1` forces on, `0` forces off); update & add sysfs unit tests. |
 
-### R36S / RK3326 Non-Regression Guarantees
+### R36S / RK3326 & TG5050 Non-Regression Guarantees
 
 * `can_use_direct_scanout` rejects mismatched CRTC/window dimensions (e.g. R36S `480×640` portrait CRTC behind a `640×480` SDL window), keeping R36S on the GLES path without Rockchip RGA.
+* `connected_kernel_rotation_in` keeps connectors using kernel rotation (`rotate != 0`, e.g. TG5050 Stock `card0-DSI-1`) on Mali-G57 GLES cleanly unless `OPENNOW_DRM_SCANOUT=1` is explicitly set.
 * `overlay_plane` strictly requires `Overlay` plane type (never falling back to Primary/Cursor planes), and `OPENNOW_DRM_SCANOUT=0` disables direct scanout immediately at runtime.
 
 ### PR 5 Checklist
@@ -201,8 +203,8 @@ Local-only follow-up on `dev`: `chore(deploy): install trimui launcher icon for 
 - [x] `opennow-streamer-platform` host unit tests pass (`130 passed; 3 ignored` on `feat/drm-direct-scanout`; `132 passed; 3 ignored` on `dev`)
 - [x] `cargo zigbuild --tests` (`aarch64-unknown-linux-gnu.2.36` on branch and `.2.31` on `dev`) compiles cleanly with zero warnings in `drm_scanout.rs`
 - [x] `./build.sh trimui` and `./build.sh` (R36S) cross-compile cleanly and deployed to `10.0.0.29`
-- [ ] Live 720p60 GeForce NOW stream check on Trimui Smart Pro S (verify `sunxi-drm` Plane `101` orientation/color, menu suspend/resume, and battery/thermal savings)
-- [ ] Push `feat/drm-direct-scanout` and open PR after live verification
+- [x] Live Trimui hardware test identified `sunxi-drm` `rotate=1` NV12 overlay limitation and verified `44849727` `rotate != 0` guard design
+- [ ] Re-verify clean GLES stream on Trimui Smart Pro S after `44849727` (and test Tier 3 on a native non-rotated landscape KMSDRM panel if available) before pushing `feat/drm-direct-scanout`
 
 ---
 
